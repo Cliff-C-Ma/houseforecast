@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://priceforcast.local/contracts/schemas/features.schema.json",
+  "title": "HouseFeatures",
+  "description": "房价回归模型的 7 个输入特征。字段名称与顺序直接取自 docs/HousePriceDataset.csv 的 B:H 列（等同于 docs/TestDataForPrediction.csv 的 A:G 列）。id 与 price 为训练专用列，禁止出现在请求体中。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "square_footage",
+    "bedrooms",
+    "bathrooms",
+    "year_built",
+    "lot_size",
+    "distance_to_city_center",
+    "school_rating"
+  ],
+  "x-feature-order": [
+    "square_footage",
+    "bedrooms",
+    "bathrooms",
+    "year_built",
+    "lot_size",
+    "distance_to_city_center",
+    "school_rating"
+  ],
+  "x-excluded-columns": ["id", "price"],
+  "x-validation-policy": "minimum/maximum/multipleOf 为物理合理性硬边界，违反返回 422；x-training-range 为训练集实测范围，超出时不拒绝，改为在响应 warnings 中标明外推。",
+  "properties": {
+    "square_footage": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100000,
+      "x-training-range": [980, 2400],
+      "x-unit-assumption": "平方英尺 (sqft)；数据集未标注单位，此处为显式假设",
+      "description": "建筑面积"
+    },
+    "bedrooms": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 20,
+      "x-training-range": [2, 4],
+      "x-training-values": [2, 3, 4],
+      "description": "卧室数（训练集仅出现 2/3/4）"
+    },
+    "bathrooms": {
+      "type": "number",
+      "multipleOf": 0.5,
+      "minimum": 0.5,
+      "maximum": 20,
+      "x-training-range": [1, 3],
+      "x-training-values": [1, 1.5, 2, 2.5, 3],
+      "description": "浴室数，以 0.5 为步长；非半档值视为非法输入"
+    },
+    "year_built": {
+      "type": "integer",
+      "minimum": 1800,
+      "maximum": 2100,
+      "x-training-range": [1978, 2012],
+      "description": "建成年份"
+    },
+    "lot_size": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000000,
+      "x-training-range": [4400, 10500],
+      "x-unit-assumption": "平方英尺 (sqft)；数据集未标注单位，此处为显式假设",
+      "description": "地块面积"
+    },
+    "distance_to_city_center": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1000,
+      "x-training-range": [2.1, 8.2],
+      "x-unit-assumption": "公里 (km)；数据集未标注单位，此处为显式假设",
+      "description": "距市中心距离"
+    },
+    "school_rating": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 10,
+      "x-training-range": [6.5, 9.1],
+      "x-unit-assumption": "0-10 评分（推测）；数据集未标注量纲",
+      "description": "学区评分"
+    }
+  }
+}

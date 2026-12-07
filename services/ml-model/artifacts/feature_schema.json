@@ -1,0 +1,47 @@
+{
+  "model_version": "1.0.0",
+  "schema_version": "1.0.0",
+  "feature_order": [
+    "square_footage",
+    "bedrooms",
+    "bathrooms",
+    "year_built",
+    "lot_size",
+    "distance_to_city_center",
+    "school_rating"
+  ],
+  "training_ranges": {
+    "square_footage": [
+      980.0,
+      2400.0
+    ],
+    "bedrooms": [
+      2.0,
+      4.0
+    ],
+    "bathrooms": [
+      1.0,
+      3.0
+    ],
+    "year_built": [
+      1978.0,
+      2012.0
+    ],
+    "lot_size": [
+      4400.0,
+      10500.0
+    ],
+    "distance_to_city_center": [
+      2.1,
+      8.2
+    ],
+    "school_rating": [
+      6.5,
+      9.1
+    ]
+  },
+  "training_samples": 50,
+  "target": "price",
+  "seed": 42,
+  "source_contract": "contracts/schemas/features.schema.json"
+}

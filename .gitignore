@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.pytest-bdd-cache/
+
+# Node
+node_modules/
+.next/
+out/
+
+# Java
+target/
+*.class
+
+# IDE / OS
+.DS_Store
+*.log
+
+# 本地运行状态
+.run/
+*.pid

@@ -1,0 +1,23 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  ml-model:
+    name: 阶段 1 · ml-model (Python 3.13)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: 安装依赖
+        run: pip install -r services/ml-model/requirements.txt
+      - name: 生成模型产物
+        run: cd services/ml-model && python -m app.train
+      - name: 单元 / 契约 / 集成 / BDD
+        run: cd services/ml-model && pytest -q --cov=app --cov-report=term-missing
+      - name: 契约漂移检查
+        run: cd services/ml-model && pytest -q tests/contract

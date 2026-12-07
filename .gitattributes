@@ -1,0 +1,3 @@
+# 原始数据文件保留原始字节（含 UTF-8 BOM 与 CRLF），不要让 Git 改写行尾
+*.csv -text
+*.pdf -text

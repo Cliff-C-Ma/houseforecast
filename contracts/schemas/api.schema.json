@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://priceforcast.local/contracts/schemas/api.schema.json",
+  "title": "ml-model API schemas",
+  "description": "任务 1 三个端点的请求 / 响应 / 错误结构。字段 request_id / model_version / schema_version / count / warnings 为第 9.3 节约定的预留字段，当前版本即已启用。",
+  "$defs": {
+    "HouseFeatures": {
+      "$ref": "features.schema.json"
+    },
+    "PredictRequest": {
+      "oneOf": [
+        { "$ref": "features.schema.json" },
+        {
+          "type": "array",
+          "items": { "$ref": "features.schema.json" },
+          "minItems": 1,
+          "maxItems": 1000,
+          "description": "批量预测；上限由 ML_MAX_BATCH_SIZE 控制，超出返回 413"
+        }
+      ],
+      "description": "单条对象或对象数组，二者共用同一校验器"
+    },
+    "Warning": {
+      "type": "string",
+      "description": "外推等提示；不阻断预测"
+    },
+    "PredictionItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["index", "predicted_price", "warnings"],
+      "properties": {
+        "index": { "type": "integer", "minimum": 0, "description": "对应请求数组中的下标；单条请求恒为 0" },
+        "predicted_price": { "type": "number", "description": "预测房价，单位假设与训练集 price 一致（未标注币种）" },
+        "warnings": { "type": "array", "items": { "$ref": "#/$defs/Warning" } }
+      }
+    },
+    "PredictResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["count", "predictions", "model_version", "schema_version", "request_id"],
+      "properties": {
+        "count": { "type": "integer", "minimum": 1 },
+        "predictions": { "type": "array", "items": { "$ref": "#/$defs/PredictionItem" } },
+        "model_version": { "type": "string" },
+        "schema_version": { "type": "string" },
+        "request_id": { "type": "string" }
+      }
+    },
+    "Coefficient": {
+      "type": "object",
+      "required": ["name", "value", "original_scale_value"],
+      "properties": {
+        "name": { "type": "string" },
+        "value": { "type": "number", "description": "标准化特征尺度上的系数" },
+        "original_scale_value": { "type": "number", "description": "换算回原始量纲的系数" }
+      }
+    },
+    "Metrics": {
+      "type": "object",
+      "required": ["r2", "rmse", "mae", "evaluation"],
+      "properties": {
+        "r2": { "type": "number" },
+        "rmse": { "type": "number" },
+        "mae": { "type": "number" },
+        "evaluation": { "type": "string", "description": "评估口径，例如 GroupKFold(5) out-of-fold" },
+        "n_splits": { "type": "integer" },
+        "grouping": { "type": "string" },
+        "segment_metrics": {
+          "type": "object",
+          "description": "目标列双峰，按价格中位数分低/高价位段分别给出指标"
+        }
+      }
+    },
+    "ModelInfoResponse": {
+      "type": "object",
+      "required": ["model_version", "schema_version", "model_type", "feature_order", "coefficients", "intercept", "metrics", "training_samples", "coefficient_disclaimer"],
+      "properties": {
+        "model_version": { "type": "string" },
+        "schema_version": { "type": "string" },
+        "model_type": { "type": "string" },
+        "feature_order": { "type": "array", "items": { "type": "string" } },
+        "coefficients": { "type": "array", "items": { "$ref": "#/$defs/Coefficient" } },
+        "intercept": { "type": "number" },
+        "intercept_original_scale": { "type": "number" },
+        "metrics": { "$ref": "#/$defs/Metrics" },
+        "training_samples": { "type": "integer" },
+        "training_source": { "type": "string" },
+        "coefficient_disclaimer": { "type": "string" },
+        "count": { "type": "integer" }
+      }
+    },
+    "HealthResponse": {
+      "type": "object",
+      "required": ["status", "model_loaded", "model_version", "schema_version", "feature_count"],
+      "properties": {
+        "status": { "type": "string", "enum": ["ok", "unavailable"] },
+        "model_loaded": { "type": "boolean" },
+        "model_version": { "type": "string" },
+        "schema_version": { "type": "string" },
+        "feature_count": { "type": "integer" }
+      }
+    },
+    "ErrorDetail": {
+      "type": "object",
+      "required": ["field", "message"],
+      "properties": {
+        "field": { "type": "string" },
+        "message": { "type": "string" }
+      }
+    },
+    "ErrorResponse": {
+      "type": "object",
+      "required": ["error"],
+      "properties": {
+        "error": {
+          "type": "object",
+          "required": ["code", "message", "request_id"],
+          "properties": {
+            "code": { "type": "string", "enum": ["VALIDATION_ERROR", "BATCH_TOO_LARGE", "MODEL_NOT_READY", "INTERNAL_ERROR"] },
+            "message": { "type": "string" },
+            "details": { "type": "array", "items": { "$ref": "#/$defs/ErrorDetail" } },
+            "request_id": { "type": "string" }
+          }
+        }
+      }
+    }
+  }
+}

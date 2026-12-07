@@ -1,0 +1,116 @@
+openapi: 3.1.0
+info:
+  title: priceforcast ml-model API
+  version: 1.0.0
+  description: >-
+    任务 1：基于随附数据集训练的房价回归模型。三个端点 predict / model-info / health。
+    7 个特征的权威定义见 contracts/schemas/features.schema.json；请求与响应结构见 contracts/schemas/api.schema.json。
+    面积/地块单位假设为平方英尺、距离假设为公里、评分为 0-10，price 币种未标注；单位仅为显式假设，不代表数据集原文。
+servers:
+  - url: http://localhost:8000
+    description: 本地容器
+tags:
+  - name: prediction
+  - name: model
+  - name: ops
+paths:
+  /predict:
+    post:
+      tags: [prediction]
+      operationId: predict
+      summary: 单条或批量房价预测
+      description: >-
+        请求体可以是单个特征对象，也可以是特征对象数组（二者共用同一校验器）。
+        响应统一为 predictions 数组 + index 下标。略超训练范围的值放行并在 warnings 中标明外推。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '../schemas/api.schema.json#/$defs/PredictRequest'
+            examples:
+              single:
+                summary: 单条（取自 TestDataForPrediction.csv 第 1 行）
+                value:
+                  square_footage: 1550
+                  bedrooms: 3
+                  bathrooms: 2
+                  year_built: 1997
+                  lot_size: 6800
+                  distance_to_city_center: 4.1
+                  school_rating: 7.6
+              batch:
+                summary: 批量示例（含第 6 行外推样本）
+                value:
+                  - square_footage: 1550
+                    bedrooms: 3
+                    bathrooms: 2
+                    year_built: 1997
+                    lot_size: 6800
+                    distance_to_city_center: 4.1
+                    school_rating: 7.6
+                  - square_footage: 2300
+                    bedrooms: 4
+                    bathrooms: 3
+                    year_built: 2013
+                    lot_size: 10300
+                    distance_to_city_center: 8.0
+                    school_rating: 9.2
+      responses:
+        '200':
+          description: 预测成功
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/api.schema.json#/$defs/PredictResponse'
+        '413':
+          description: 批量条数超过 ML_MAX_BATCH_SIZE
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/api.schema.json#/$defs/ErrorResponse'
+        '422':
+          description: 入参校验失败，错误信息定位到字段
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/api.schema.json#/$defs/ErrorResponse'
+        '503':
+          description: 模型产物未加载
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/api.schema.json#/$defs/ErrorResponse'
+  /model-info:
+    get:
+      tags: [model]
+      operationId: modelInfo
+      summary: 模型系数与性能指标
+      description: >-
+        coefficients 按 feature_order 输出，含标准化尺度与原始量纲两套值；
+        metrics 为按房源模板分组的 GroupKFold(5) out-of-fold 结果，并附双峰分档指标。
+        系数仅用于预测，不可作因果解读。
+      responses:
+        '200':
+          description: 模型信息
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/api.schema.json#/$defs/ModelInfoResponse'
+        '503':
+          description: 模型产物未加载
+  /health:
+    get:
+      tags: [ops]
+      operationId: health
+      summary: 健康检查
+      description: 仅表示进程与模型产物就绪状态；未来分级为 liveness / readiness / startup（见 project_design.md 9.3 约定 4）。
+      responses:
+        '200':
+          description: 模型已加载
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/api.schema.json#/$defs/HealthResponse'
+        '503':
+          description: 模型未加载

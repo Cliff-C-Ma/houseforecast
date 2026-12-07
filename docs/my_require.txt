@@ -1,0 +1,10 @@
+请按照 business_require.md实现项目，并且注意以下几点
+1. 请给出你对 business_reqiure.md 的理解，并给出业务上的汇总描述
+2. 请描述 business_reqiure.md 任务1和任务2 的联系
+3. 请分析总结 两个任务重的难点和注意点
+4. 在我本机mac上有idea, pycharm, 整个priceforcase项目中的代码架构怎么样更合理，同时也要满足business_reqiure.md中的技术和目录结构要求
+5. 总共有几个服务需要部署，怎么启停各个服务
+6. 开始前请给出业务逻辑架构图和技术架构图，还有部署架构图
+7. 请基于tdd和bdd开发本项目需求
+8. docs目录下还有 HousePriceDataset.csv 和 TestDataForPrediction.csv， 请分析下这两个文件有什么用，在我们的项目中能用来做什么
+9. 要自动化测试项目所有功能，开始开发前让我确认

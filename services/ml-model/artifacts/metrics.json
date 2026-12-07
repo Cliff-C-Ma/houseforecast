@@ -1,0 +1,30 @@
+{
+  "model_version": "1.0.0",
+  "schema_version": "1.0.0",
+  "training_samples": 50,
+  "training_source": "docs/HousePriceDataset.csv",
+  "trained_at": "2026-12-07T11:52:13.672373+00:00",
+  "model_type": "Ridge",
+  "metrics": {
+    "r2": 0.9831429698967875,
+    "rmse": 10325.600141299425,
+    "mae": 8542.781237152312,
+    "evaluation": "GroupKFold(5) out-of-fold，按房源模板分组",
+    "n_splits": 5,
+    "grouping": "id 31-50 与 id 1-20 归入同一模板组，避免近似重复记录泄漏",
+    "segment_metrics": {
+      "low": {
+        "count": 25,
+        "r2": 0.8674614139122389,
+        "rmse": 8173.092889979388,
+        "mae": 7279.35106383891
+      },
+      "high": {
+        "count": 25,
+        "r2": 0.9512878259414755,
+        "rmse": 12101.098676061352,
+        "mae": 9806.211410465712
+      }
+    }
+  }
+}
