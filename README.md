@@ -56,13 +56,23 @@ cd /Users/mac/projects/priceforcast && bash scripts/health-check.sh
 
 ```bash
 colima start
-docker compose -f infra/docker-compose.yml up -d --build ml-model
+# 方式 A：compose 可用时（本机 `docker compose` 插件链接失效，但独立的 `docker-compose` 可用）
+docker compose -f infra/docker-compose.yml up -d --build ml-model   # 或 docker-compose -f ...
+# 方式 B：不用 compose，等价两条命令
+docker build -f services/ml-model/Dockerfile -t priceforcast/ml-model:1.0.0 .
+docker run -d --name priceforcast-ml-model -p 8000:8000 --restart unless-stopped priceforcast/ml-model:1.0.0
 bash scripts/health-check.sh
 bash scripts/verify-container.sh   # 真实构建 + 冷启动 + /health + /predict 全链路验证
 ```
 
 > Dockerfile 的 **build context 必须是仓库根**（要 COPY `contracts/` 与 `services/ml-model/`），
 > 所以使用 `docker build -f services/ml-model/Dockerfile -t <tag> .`，不要以 `services/ml-model` 为 context。
+>
+> **本机验证状态（2026-12-07）**：Docker daemon 未就绪 —— `colima start` 首次启动 8 分钟未完成
+> （`~/.colima/_lima` 仅 24 MB，疑似 VM 镜像下载受阻），且 `docker compose` 插件软链指向不存在的 Docker Desktop，
+> 但独立命令 `/opt/local/bin/docker-compose` 可用。因此**真实镜像构建与容器冷启动验证尚未执行**；
+> Dockerfile 的静态检查 `IT-ML-03` / `IT-ML-04` 已通过，本机进程模式（uvicorn :8000）的 Swagger 链路已实测通过。
+> daemon 就绪后运行上面的 `verify-container.sh`，或 `RUN_CONTAINER_TESTS=1 pytest`，即可把唯一的 skip 用例转为通过。
 
 ## 4. Swagger 现场演示（面试可直接照做）
 
