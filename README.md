@@ -1,143 +1,371 @@
-# priceforcast
+# PriceForcast · 部署和使用说明
 
-按 `docs/business_require.md` 实现的面试任务：任务 1 房价预测模型 API，任务 2 统一 Next.js 门户（Python / Java 双后端）。
-
-> **当前进度：阶段 1 已完成（2026-12-07）** —— 唯一契约源、任务 1 模型服务、Dockerfile、自动化测试与 Swagger 现场演示链路。
-> 阶段 2 = `python-bff` + 房产价值估算器；阶段 3 = `java-market` + 市场分析 + 门户；阶段 4 = E2E / A11Y / CI 全链路。
-> 开工前设计见 `docs/project_design.md`（第 9、10 章是性能与高可用**预案，本次不实现**），测试计划见 `docs/test_plan.md`。
+> 本文档覆盖本机一键启动、健康检查、一键停止、手动分步启动、测试执行、以及常见问题。
 
 ---
 
-## 1. 阶段 1 交付清单
+## 1. 架构总览
 
-| 路径 | 内容 |
-| --- | --- |
-| `contracts/schemas/features.schema.json` | 7 个特征的名称、顺序、类型、硬边界、训练范围、单位假设（唯一契约源） |
-| `contracts/schemas/api.schema.json` | 三端点的请求 / 响应 / 统一错误结构 |
-| `contracts/openapi/ml-model.yaml` | OpenAPI 3.1 描述与现场演示示例 |
-| `contracts/README.md` | 契约改动的规矩、9.3 节 10 条约定的落地情况 |
-| `services/ml-model/app/` | FastAPI 服务：训练、推理、契约同源校验、三端点、中间件、异常处理 |
-| `services/ml-model/artifacts/` | `model.joblib` / `metrics.json` / `feature_schema.json`（随镜像固化） |
-| `services/ml-model/Dockerfile` | Python 3.13-slim、非 root、只暴露 8000、HEALTHCHECK |
-| `services/ml-model/tests/` | UT / CT / IT / BDD 四层用例 |
-| `tests/features/ml_prediction.feature` | 跨服务共享的 Gherkin Feature 1 |
-| `infra/docker-compose.yml` | 编排 `ml-model` |
-| `scripts/` | 训练、健康检查、真实容器验证脚本 |
-| `.github/workflows/ci.yml` | 阶段 1 的 CI job |
-
-## 2. 服务与端口
-
-| 服务 | 端口 | 形态 | 状态 |
-| --- | --- | --- | --- |
-| `ml-model` | 8000 | Docker 容器（也可本机 uvicorn） | **已实现** |
-| `python-bff` | 8001 | 本机进程 uvicorn | 阶段 2 |
-| `java-market` | 8080 | 本机进程 Spring Boot 3.4.4 / JDK 21 | 阶段 3 |
-| `portal` | 3000 | 本机进程 Next.js 16 App Router | 阶段 3 |
-
-SQLite（历史）与 Caffeine（缓存）随进程、不占端口，故当前部署数量仍为 1（最终 4）。
-
-## 3. 快速开始（本机，无外网依赖）
-
-```bash
-# 1) 建独立 venv、装依赖、训练并生成三份产物
-bash scripts/train.sh
-
-# 2) 跑全部测试（单元 / 契约 / 集成 / BDD）
-cd services/ml-model && .venv/bin/python -m pytest -q --cov=app
-
-# 3) 启动服务
-.venv/bin/python -m uvicorn app.main:app --port 8000
-
-# 4) 另开终端做健康检查
-cd /Users/mac/projects/priceforcast && bash scripts/health-check.sh
+```
+┌─────────────────────────────────────────────────────────┐
+│  Next.js Portal  (:3000)                                │
+│    ├── /estimator  ──► python-bff (:8001)                │
+│    └── /market     ──► java-market (:8080)              │
+└─────────────────────────────────────────────────────────┘
+          │                    │
+          ▼                    ▼
+   ┌──────────────┐    ┌──────────────┐
+   │ python-bff   │    │ java-market  │
+   │ (FastAPI)    │    │ (Spring Boot)│
+   └──────┬───────┘    └──────┬───────┘
+          │                   │
+          └──────────┬────────┘
+                     ▼
+            ┌──────────────┐
+            │  ml-model    │
+            │  (FastAPI)   │
+            │  :8000       │
+            └──────────────┘
 ```
 
-容器方式（Docker daemon 需先就绪，本机用 `colima start`）：
+| 服务 | 技术栈 | 端口 | 健康端点 |
+|------|--------|------|---------|
+| ml-model | Python 3.13 · FastAPI · scikit-learn | 8000 | `GET /health` |
+| python-bff | Python 3.12 · FastAPI · SQLite | 8001 | `GET /health` |
+| java-market | Java 21 · Spring Boot 3.4 · Caffeine | 8080 | `GET /health` |
+| portal | Next.js 16 · Turbopack · Tailwind 4 | 3000 | `GET /` |
+
+---
+
+## 2. 一键启动
+
+```bash
+bash scripts/start-all.sh
+```
+
+脚本做了这些事：
+
+1. **端口清理** — 自动终止 8000/8001/8080/3000 上的残留进程
+2. **环境准备** — ml-model 缺产物自动训练；Python venv 不存在自动创建；portal 缺 node_modules 自动 `pnpm install`
+3. **后台启动** — 4 个服务依次启动，PID 写入 `.pids/*.pid`，日志写入 `.pids/*.log`
+4. **就绪等待** — 轮询健康端点，java-market 最久等 60s，其它 30s
+5. **结果汇报** — 全部 ✅ 或指出 ❌ 并提示查日志
+
+预期输出：
+
+```
+╔══════════════════════════════════════════════════════════════╗
+║  PriceForcast · 一键启动                                      ║
+╚══════════════════════════════════════════════════════════════╝
+
+[1/4] ▶  启动 ml-model (端口 8000)
+  PID=12345
+...
+  ✅ ml-model    (http://localhost:8000/health)
+  ✅ python-bff  (http://localhost:8001/health)
+  ✅ java-market (http://localhost:8080/health)
+  ✅ portal      (http://localhost:3000/)
+
+🎉 全部服务启动成功！
+
+  Portal:     http://localhost:3000
+  ml-model:   http://localhost:8000/docs
+  python-bff: http://localhost:8001/docs
+  java-market: http://localhost:8080/api/market/summary
+```
+
+### 环境变量覆盖
+
+| 变量 | 默认值 | 用途 |
+|------|--------|------|
+| `APP_ML_MODEL_URL` | `http://localhost:8000` | java-market 调 ml-model 的地址 |
+| `NEXT_PUBLIC_BFF_URL` | `http://localhost:8001` | portal 代理 → python-bff |
+| `NEXT_PUBLIC_MARKET_URL` | `http://localhost:8080` | portal 代理 → java-market |
+
+---
+
+## 3. 健康检查
+
+```bash
+bash scripts/health-check.sh
+```
+
+检查 **9 个端点**：
+
+| 类别 | 检查项 | 期望 |
+|------|--------|------|
+| 下游服务 | ml-model / python-bff / java-market 的 `/health` | HTTP 200 |
+| Portal 代理 | `/` → /api/bff/health → /api/market/health | HTTP 200 |
+| Swagger | ml-model / python-bff 的 `/docs` | HTTP 200 |
+| 核心接口 | POST /predict（期望 422 无入参） · GET /model-info · GET /summary | 各端点 |
+
+退出码：全部通过 = 0，有失败 = 1（适合 CI 里做 smoke test）。
+
+---
+
+## 4. 一键停止
+
+```bash
+bash scripts/stop-all.sh
+```
+
+按 **逆序** 停止（portal → java-market → python-bff → ml-model），然后扫一遍残留端口并强制清理，最后删掉 `.pids/` 目录。
+
+---
+
+## 5. 手动分步启动（调试用）
+
+一键启动失败时，按以下顺序手动跑，每一步确认没问题再进下一步。
+
+### Step 1 — 训练模型产物（仅首次）
+
+```bash
+bash scripts/train.sh
+# 生成: services/ml-model/artifacts/{model.joblib, metrics.json, feature_schema.json}
+```
+
+### Step 2 — 启动 ml-model
+
+```bash
+cd services/ml-model
+[ ! -x .venv/bin/python ] && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+# 验证: curl http://localhost:8000/health
+```
+
+### Step 3 — 启动 python-bff
+
+```bash
+cd services/python-bff
+[ ! -x .venv/bin/python ] && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port 8001
+# 验证: curl http://localhost:8001/health
+```
+
+### Step 4 — 启动 java-market
+
+```bash
+cd services/java-market
+APP_ML_MODEL_URL=http://localhost:8000 \
+  mvn spring-boot:run -Dspring-boot.run.arguments="--server.port=8080"
+# 验证: curl http://localhost:8080/health
+```
+
+### Step 5 — 启动 Next.js Portal
+
+```bash
+cd services/portal
+[ ! -d node_modules ] && pnpm install
+NEXT_PUBLIC_BFF_URL=http://localhost:8001 \
+NEXT_PUBLIC_MARKET_URL=http://localhost:8080 \
+  pnpm dev
+# 验证: curl http://localhost:3000/
+```
+
+### Step 6 — 打开浏览器
+
+| 页面 | URL |
+|------|-----|
+| Portal 首页 | http://localhost:3000 |
+| 房产价值估算器 | http://localhost:3000/estimator |
+| 历史记录 | http://localhost:3000/estimator/history |
+| 并排对比 | http://localhost:3000/estimator/compare |
+| 市场分析仪表板 | http://localhost:3000/market |
+| What-If 工具 | http://localhost:3000/market/what-if |
+| ml-model Swagger | http://localhost:8000/docs |
+| python-bff Swagger | http://localhost:8001/docs |
+
+---
+
+## 6. 快速体验流程
+
+```
+首页 → 房产价值估算器 → 填入 7 个特征 → "获取估算"
+                                    ↓
+                        python-bff POST /api/submit
+                                    ↓
+                        ml-model POST /predict → 返回 predicted_price
+                                    ↓
+                        portal 显示 $XXX,XXX + 保存到 SQLite history
+```
+
+市场分析链：
+
+```
+首页 → 房产市场分析 → 仪表板加载
+                    ↓
+            portal → GET /api/market/api/market/summary → java-market
+                    ↓                                ↓
+                    ↓                         聚合 50 行数据集
+                    ↓                         (mean/median/distribution)
+                    ↓
+            What-If 工具 → POST /api/market/api/market/what-if
+                                    ↓
+                        java-market → ml-model predict
+                                    ↓
+                        返回 predicted_price + market_baseline + delta
+```
+
+---
+
+## 7. 测试执行
+
+### 分层测试矩阵
+
+```
+UT  (单元)    → services/xxx/tests/    pytest / mvn test
+CT  (契约)    → contracts/schemas/      schema 校验
+IT  (集成)    → services/xxx/tests/    真实 DB / HTTP
+BDD (行为)    → services/xxx/tests/steps/  Gherkin + pytest-bdd / Cucumber
+E2E (端到端)  → services/portal/e2e/   Playwright
+```
+
+### 一键跑全量测试
+
+```bash
+cd services/ml-model && .venv/bin/python -m pytest -v           # UT + CT + IT + BDD
+cd services/python-bff && .venv/bin/python -m pytest -v        # UT + CT + IT + BDD
+cd services/java-market && mvn test                             # UT + IT + Cucumber
+cd services/portal && pnpm exec playwright test                  # E2E (需先起 Next.js)
+```
+
+### 单独跑 BDD
+
+```bash
+# ml-model (9 scenes)
+cd services/ml-model && .venv/bin/python -m pytest tests/steps/ -v
+
+# python-bff (10 scenes)
+cd services/python-bff && .venv/bin/python -m pytest tests/steps/ -v
+
+# java-market (9 scenes)
+cd services/java-market && mvn test -Dtest=CucumberRunner
+
+# portal accessibility + 功能 (20 scenes)
+bash scripts/start-all.sh   # 先起服务
+cd services/portal && pnpm exec playwright test --project=chromium
+```
+
+### 测试覆盖
+
+| 服务 | 框架 | 场景数 |
+|------|------|--------|
+| ml-model | pytest-bdd | 9 |
+| python-bff | pytest-bdd | 10 |
+| java-market | Cucumber-JVM | 9 |
+| portal | Playwright | 20 |
+| **合计** | | **48 BDD/E2E** |
+
+---
+
+## 8. 常见问题
+
+### Q1: `start-all.sh` 报端口已被占用
+
+脚本会自动清理。如果清理不掉：
+
+```bash
+lsof -ti:8000 | xargs kill -9     # 把 8000 换成对应端口
+bash scripts/start-all.sh          # 重启
+```
+
+### Q2: java-market 启动后 `/health` 返回 `ml-model unavailable`
+
+java-market 默认配的是 `http://ml-model:8000`（Docker 内部地址）。本机直接跑时需要覆盖：
+
+```bash
+APP_ML_MODEL_URL=http://localhost:8000 \
+  mvn spring-boot:run -Dspring-boot.run.arguments="--server.port=8080"
+```
+
+一键脚本已自动处理这个。
+
+### Q3: portal 页面打开但 API 调不通（CORS / 502）
+
+portal 不直接跨域调后端，而是通过 Next.js Route Handler 反向代理：
+
+- `/api/bff/*` → `NEXT_PUBLIC_BFF_URL` (默认 `http://localhost:8001`)
+- `/api/market/*` → `NEXT_PUBLIC_MARKET_URL` (默认 `http://localhost:8080`)
+
+检查这两个环境变量是否正确，以及后端是否健康（`curl http://localhost:8001/health`）。
+
+### Q4: npm install 极慢 / ECONNRESET
+
+换淘宝镜像：
+
+```bash
+pnpm config set registry https://registry.npmmirror.com
+npm config set registry https://registry.npmmirror.com
+```
+
+### Q5: Playwright 报 `does not support chromium on mac12`
+
+Playwright 1.60+ 要求 macOS 13+。降级到 1.49.1：
+
+```bash
+cd services/portal
+pnpm remove @playwright/test
+pnpm add -D @playwright/test@1.49.1
+pnpm exec playwright install chromium
+```
+
+### Q6: Dataset 加载失败 / row_count = 0
+
+`HousePriceDataset.csv` 可能带 UTF-8 BOM。检查：
+
+```bash
+head -c 3 services/java-market/src/main/resources/data/HousePriceDataset.csv | xxd
+# 如果开头是 ef bb bf (BOM)，用 Python 去掉:
+python3 -c "
+data = open('services/java-market/src/main/resources/data/HousePriceDataset.csv','rb').read()
+open('services/java-market/src/main/resources/data/HousePriceDataset.csv','wb').write(data.lstrip(b'\xef\xbb\xbf'))
+"
+```
+
+### Q7: ml-model 的 `artifacts/model.joblib` 不存在
+
+```bash
+bash scripts/train.sh
+```
+
+### Q8: Docker 方式部署（可选）
 
 ```bash
 colima start
-# 方式 A：compose 可用时（本机 `docker compose` 插件链接失效，但独立的 `docker-compose` 可用）
-docker compose -f infra/docker-compose.yml up -d --build ml-model   # 或 docker-compose -f ...
-# 方式 B：不用 compose，等价两条命令
-docker build -f services/ml-model/Dockerfile -t priceforcast/ml-model:1.0.0 .
-docker run -d --name priceforcast-ml-model -p 8000:8000 --restart unless-stopped priceforcast/ml-model:1.0.0
-bash scripts/health-check.sh
-bash scripts/verify-container.sh   # 真实构建 + 冷启动 + /health + /predict 全链路验证
+docker build -f services/ml-model/Dockerfile -t priceforcast/ml-model:latest .
+docker run -d --name ml-model -p 8000:8000 priceforcast/ml-model:latest
 ```
 
-> Dockerfile 的 **build context 必须是仓库根**（要 COPY `contracts/` 与 `services/ml-model/`），
-> 所以使用 `docker build -f services/ml-model/Dockerfile -t <tag> .`，不要以 `services/ml-model` 为 context。
->
-> **本机容器验证状态（2026-12-07，已闭环）**：Colima 0.10.3 + Docker 29.5.2 / Ubuntu 24.04 下，
-> `bash scripts/verify-container.sh` 与 `RUN_CONTAINER_TESTS=1 pytest` 均已实测通过。
-> 镜像 `priceforcast/ml-model:verify` 165 MB，容器以非 root `appuser`(uid 999) 运行，仅暴露 8000，
-> `HEALTHCHECK` 7 秒转 `healthy`；冷启动后 `/health`、`/predict`（248,979.67，与本机一致）、
-> `/model-info`（50 样本 / 7 特征）全部 200，且不依赖任何宿主机挂载。
-> 全量测试 **43 passed / 0 skipped**，此前唯一的 skip 用例（`IT-ML-03b` 真实容器构建）已转绿。
->
-> 受限网络适配（复现步骤见 `services/ml-model/README.md`）：本机 GitHub Releases 与 Docker Hub 直连不通，
-> 故 VM 磁盘镜像走 `colima start --disk-image <本地 .raw> --force-disk-image`，
-> 基础镜像经 `docker.m.daocloud.io/library/python:3.13-slim` 拉取后打回官方 tag，
-> 构建时用 `PIP_INDEX_URL` 指定可达的 PyPI 源。三者都只改本机环境 / 构建参数，不改交付代码。
->
-> 验证中发现并修复一处真实缺陷：`app/config.py` 原用 `SERVICE_ROOT.parents[1]` 推仓库根，
-> 容器内只有 `/app/app` 两层，触发 `IndexError` 使 uvicorn 启动即退出；现按父目录层数安全回退。
-> 同时去掉 `verify-container.sh` 的 `--rm`，容器异常退出时也能读到日志。
+> 容器只覆盖 ml-model。其余三个服务本机启动时要把 `APP_ML_MODEL_URL` 指向 `http://localhost:8000`（默认就是）。
 
-## 4. Swagger 现场演示（面试可直接照做）
+---
 
-1. 打开 `http://localhost:8000/docs`。
-2. `POST /predict` → **Try it out** → Examples 下拉选 `single`（取自 `TestDataForPrediction.csv` 第 1 行）→ **Execute** → 200，约 24.9 万。
-3. 同一端点改选 `batch` → Execute → 返回 2 条；第 2 条带 `year_built` / `school_rating` 两条外推 warning，展示「不硬拒但提示」。
-4. `GET /model-info` → Execute → 7 个系数、截距、R² / RMSE / MAE、训练样本数 50、评估口径与系数免责声明。
-5. `GET /health` → Execute → 模型已加载与 schema 版本。
-
-批量 10 行可直接把 `docs/TestDataForPrediction.csv` 转成 JSON 数组提交；字段顺序必须按下表。
-
-## 5. 契约要点
-
-7 个字段（顺序固定）：`square_footage`、`bedrooms`、`bathrooms`、`year_built`、`lot_size`、`distance_to_city_center`、`school_rating`。`id` / `price` 是训练专用列，**不得**进请求体；输出叫 `predicted_price`。
-
-校验分两层：
-
-- 违反硬边界（缺字段、类型错、NaN、`bathrooms=1.7`、`lot_size=-1`、数组为空、批量超过 `ML_MAX_BATCH_SIZE`）→ 结构化 `error` 响应（422 / 413）。
-- 仅超出训练集范围（如 `year_built=2013`、`school_rating=9.2`、`distance=2.0`）→ **放行**，在 `warnings` 中标明外推，不硬拒。
-
-改契约必须同一次提交更新 schema、OpenAPI、Python 模型与三侧 DTO，否则 `CT-SCHEMA-01` 或启动断言会失败。
-
-## 6. 测试与覆盖
+## 9. 目录速查
 
 ```
-42 passed, 1 skipped, 行覆盖 97%
+priceforcast/
+├── contracts/schemas/              # 唯一契约源 (JSON Schema)
+├── docs/                           # 设计、测试计划、部署文档
+├── scripts/
+│   ├── start-all.sh                # 一键启动 4 个服务
+│   ├── stop-all.sh                 # 一键停止
+│   ├── health-check.sh             # 全链路健康检查
+│   ├── train.sh                    # 训练 ml-model
+│   └── verify-container.sh         # Docker 容器验证
+├── services/
+│   ├── ml-model/                   # FastAPI · 端口 8000
+│   │   ├── app/                    # 训练 + 推理 + 三端点
+│   │   ├── artifacts/              # model.joblib + metrics + schema
+│   │   ├── tests/                  # UT / CT / IT / BDD
+│   │   └── Dockerfile
+│   ├── python-bff/                 # FastAPI · 端口 8001
+│   │   ├── app/                    # submit / batch / compare / history
+│   │   └── tests/steps/            # BDD step definitions
+│   ├── java-market/                # Spring Boot · 端口 8080
+│   │   ├── src/main/java/          # summary / segments / what-if / export / ops
+│   │   └── src/test/               # JUnit + Cucumber-JVM
+│   └── portal/                     # Next.js 16 · 端口 3000
+│       ├── src/app/                # /estimator · /market · /api/* 代理
+│       └── e2e/                    # Playwright E2E
+└── .pids/                          # 启动时生成，stop 时清理
 ```
-
-- `UT-ML-01~12`：BOM 处理、分组防泄漏、可复现性、分档指标、产物写入、异常 CSV。
-- `CT-ML-01~08` + `CT-SCHEMA-01`：单条 / 批量 / 一致性 / 非法入参 / 外推 / model-info / health / OpenAPI 漂移 / 契约同源。
-- `IT-ML-01~04`：训练行 round-trip（±20% 宽松合理性断言，非精度断言）、产物版本一致、Dockerfile 非 root 与冷启动不依赖挂载。
-- `BDD-ML-01~05`：`tests/features/ml_prediction.feature` 的 5 个 Gherkin 场景。
-- 唯一跳过项 `IT-ML-03b` 是真实容器构建，由 `scripts/verify-container.sh` 或 `RUN_CONTAINER_TESTS=1 pytest` 触发（需要 Docker daemon）。
-
-本机实测：分组 `GroupKFold(5)` out-of-fold 指标 **R² 0.9831 / RMSE 10325.60 / MAE 8542.78**。
-
-## 7. 环境变量（约定 3：全部外置）
-
-| 变量 | 默认值 | 用途 |
-| --- | --- | --- |
-| `ML_ARTIFACTS_DIR` | `services/ml-model/artifacts` | 模型产物目录（容器内 `/app/artifacts`） |
-| `ML_CONTRACTS_DIR` | 仓库 `contracts` | 契约目录（容器内 `/app/contracts`） |
-| `ML_DATASET_PATH` | `docs/HousePriceDataset.csv` | 训练输入（仅训练时需要） |
-| `ML_MAX_BATCH_SIZE` | `1000` | 批量上限，超出返回 413 |
-| `ML_MODEL_VERSION` / `ML_SCHEMA_VERSION` | `1.0.0` | 产物版本；schema 版本不一致时启动失败 |
-| `ML_MODEL_URL` | `http://localhost:8000` | 供阶段 2 / 3 的后端调用 |
-| `ML_RANDOM_SEED` | `42` | 可复现性 |
-
-## 8. 已知边界（如实说明，不夸大）
-
-- 训练集只有 50 行、预测集 10 行且**无 `price`**，不能用来断言准确率；两文件带 UTF-8 BOM。
-- 面积 / 地块 / 距离 / 币种单位数据集未标注，OpenAPI 与表单标签里写明的是**显式假设**。
-- 特征强共线性、目标列双峰、31–50 行是前 20 行的扰动副本；因此按「房源模板」分组交叉验证，并在 `model-info` 注明系数不可作因果解读。
-- 当前是单机单实例，**没有高可用**；负载均衡、PostgreSQL / Redis、探针分级、监控告警是 `project_design.md` 第 10 章的未来阶段，本次不实现。
-
-## 9. 下一步
-
-阶段 2：先写 `CT-PY-*` / `UT-PY-*` / `BDD-EST-*` 失败用例，再实现 `python-bff` 与估算器页面（表单、校验、历史、对比、批量），复用本阶段契约与 `ml-model` 容器。
