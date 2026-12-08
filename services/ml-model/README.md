@@ -80,3 +80,37 @@ RUN_CONTAINER_TESTS=1 .venv/bin/python -m pytest -q tests/integration  # 需要 
 `python:3.13-slim`、非 root (`appuser`)、`EXPOSE 8000`、`HEALTHCHECK` 打 `/health`；
 模型产物与契约 schema 一起打进镜像，容器冷启动不依赖任何宿主机挂载。
 **build context 为仓库根**：`docker build -f services/ml-model/Dockerfile -t priceforcast/ml-model:1.0.0 .`
+
+`ARG PIP_INDEX_URL` 是构建时的可选注入点：不传则走 PyPI 官方源，内网/离线环境可传
+`--build-arg PIP_INDEX_URL=<镜像站>`。仓库根 `.dockerignore` 把 `.venv`、测试、文档排除出
+build context，避免把数百 MB 的虚拟环境发给 daemon。
+
+## 受限网络下的容器验证（本机实操记录）
+
+有些环境里 GitHub Releases 与 `registry-1.docker.io` 不通，但国内镜像源可达。此时容器验证
+需要三处「不改交付代码」的本地适配：
+
+```bash
+# 1) Colima 从 GitHub 下载 VM 镜像失败时，先自行取得官方镜像（校验 sha512 后 gunzip 成 .raw），
+#    再用命令行指定本地磁盘镜像，避免改 ~/.colima 的全局配置
+colima start --disk-image /path/to/ubuntu-24.04-minimal-cloudimg-amd64-docker.raw --force-disk-image
+
+# 2) Docker Hub 不可达时，先经可达的镜像站拉基础镜像并打回官方 tag；
+#    docker build 默认不 --pull，会直接使用本地已有 tag，Dockerfile 不用改
+docker pull docker.m.daocloud.io/library/python:3.13-slim
+docker tag docker.m.daocloud.io/library/python:3.13-slim python:3.13-slim
+
+# 3) 构建时把 pip 源指到可达的 PyPI 镜像站（脚本与 IT-ML-03b 都读这个环境变量）
+export PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+bash scripts/verify-container.sh                      # 构建 + 冷启动 + /health + /predict + /model-info
+RUN_CONTAINER_TESTS=1 .venv/bin/python -m pytest -q   # 把唯一的 skip 用例转为通过
+```
+
+`scripts/verify-container.sh` 用 18000 端口，避免与本机 uvicorn 的 8000 冲突；脚本结束时
+自动删除临时容器。若测试框架的临时目录被沙箱钩子误报 `EEXIST`，追加
+`--basetemp=/tmp/pf-pytest-basetemp` 即可绕过（与业务代码无关）。
+
+**实测结果（2026-12-07）**：镜像 165 MB、非 root `appuser`(uid 999)、仅暴露 8000、
+`HEALTHCHECK` 7 秒转 `healthy`；冷启动后三端点均 200，`/predict` 返回 248,979.67，
+与本机进程模式一致；`RUN_CONTAINER_TESTS=1 pytest` 为 43 passed / 0 skipped。
+容器验证还暴露并修复了 `config.py` 在镜像内 `parents[1]` 越界导致启动即退出的问题。

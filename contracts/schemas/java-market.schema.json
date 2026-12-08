@@ -1,0 +1,156 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://priceforcast.local/contracts/schemas/java-market.schema.json",
+  "title": "java-market API schemas",
+  "description": "应用 2 房产市场分析的请求 / 响应结构。特征字段同源 features.schema.json。",
+  "$defs": {
+    "PriceStats": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["count", "mean", "median", "std", "min", "max"],
+      "properties": {
+        "count": { "type": "integer", "minimum": 0 },
+        "mean": { "type": "number" },
+        "median": { "type": "number" },
+        "std": { "type": "number" },
+        "min": { "type": "number" },
+        "max": { "type": "number" }
+      }
+    },
+    "FeatureStats": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mean", "median", "std", "min", "max"],
+      "properties": {
+        "mean": { "type": "number" },
+        "median": { "type": "number" },
+        "std": { "type": "number" },
+        "min": { "type": "number" },
+        "max": { "type": "number" },
+        "distinct_values": {
+          "type": "array",
+          "items": { "type": ["integer", "number", "string"] },
+          "description": "整数/分档型字段的去重取值"
+        }
+      }
+    },
+    "SummaryResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dataset", "row_count", "price_stats", "feature_stats", "cache_hit", "generated_at"],
+      "properties": {
+        "dataset": { "type": "string", "description": "数据源文件名，例 HousePriceDataset.csv" },
+        "row_count": { "type": "integer", "minimum": 0 },
+        "price_stats": { "$ref": "#/$defs/PriceStats" },
+        "feature_stats": {
+          "type": "object",
+          "description": "按 features.schema.json 7 个特征分别给出描述性统计"
+        },
+        "cache_hit": { "type": "boolean" },
+        "generated_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "SegmentGroup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dimensions", "count", "mean_price", "median_price"],
+      "properties": {
+        "dimensions": {
+          "type": "object",
+          "description": "分组键值对，例 {"bedrooms": 3, "year_built": "2000-2010"}"
+        },
+        "count": { "type": "integer", "minimum": 0 },
+        "mean_price": { "type": "number" },
+        "median_price": { "type": "number" },
+        "std_price": { "type": "number" }
+      }
+    },
+    "SegmentsResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dimensions", "groups", "cache_hit", "generated_at"],
+      "properties": {
+        "dimensions": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 1,
+          "maxItems": 2
+        },
+        "groups": { "type": "array", "items": { "$ref": "#/$defs/SegmentGroup" } },
+        "cache_hit": { "type": "boolean" },
+        "generated_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "WhatIfFeature": {
+      "$ref": "features.schema.json"
+    },
+    "WhatIfItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["index", "features", "predicted_price", "market_baseline", "delta", "warnings"],
+      "properties": {
+        "index": { "type": "integer", "minimum": 0 },
+        "features": { "$ref": "#/$defs/WhatIfFeature" },
+        "predicted_price": { "type": "number" },
+        "market_baseline": { "type": "object", "description": "同 bedrooms+bathrooms 房源的 median_price + count",
+          "properties": {
+            "median_price": { "type": "number" },
+            "sample_count": { "type": "integer" }
+          }
+        },
+        "delta": { "type": "number", "description": "predicted_price - market_baseline.median_price" },
+        "warnings": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "WhatIfResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["count", "results", "ml_model_version", "request_id"],
+      "properties": {
+        "count": { "type": "integer", "minimum": 1 },
+        "results": { "type": "array", "items": { "$ref": "#/$defs/WhatIfItem" } },
+        "ml_model_version": { "type": "string" },
+        "request_id": { "type": "string" }
+      }
+    },
+    "MarketHealthResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "dataset_loaded", "dataset_row_count", "ml_model_status", "ml_model_url"],
+      "properties": {
+        "status": { "type": "string", "enum": ["ok", "degraded", "unavailable"] },
+        "dataset_loaded": { "type": "boolean" },
+        "dataset_row_count": { "type": "integer" },
+        "ml_model_status": { "type": "string", "enum": ["ok", "unreachable", "unknown"] },
+        "ml_model_url": { "type": "string" }
+      }
+    },
+    "ErrorDetail": {
+      "type": "object",
+      "required": ["field", "message"],
+      "properties": {
+        "field": { "type": "string" },
+        "message": { "type": "string" }
+      }
+    },
+    "ErrorResponse": {
+      "type": "object",
+      "required": ["error"],
+      "properties": {
+        "error": {
+          "type": "object",
+          "required": ["code", "message", "request_id"],
+          "properties": {
+            "code": {
+              "type": "string",
+              "enum": ["VALIDATION_ERROR", "ML_MODEL_UNAVAILABLE", "ML_MODEL_TIMEOUT", "BAD_REQUEST", "INTERNAL_ERROR"]
+            },
+            "message": { "type": "string" },
+            "details": { "type": "array", "items": { "$ref": "#/$defs/ErrorDetail" } },
+            "request_id": { "type": "string" }
+          }
+        }
+      }
+    }
+  }
+}

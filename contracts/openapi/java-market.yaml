@@ -1,0 +1,182 @@
+openapi: 3.1.0
+info:
+  title: priceforcast java-market API
+  version: 1.0.0
+  description: >-
+    应用 2 房产市场分析的 Java 后端（Spring Boot 3.4.4 + Java 21）。基于随附数据集生成
+    汇总统计、细分市场分析、what-if 工具（调用 ml-model）与 CSV/PDF 导出。缓存层使用
+    Caffeine，避免聚合统计重复计算。
+servers:
+  - url: http://localhost:8080
+    description: 本机 Spring Boot 进程
+tags:
+  - name: market
+    description: 市场分析核心端点
+  - name: what-if
+    description: what-if 预测工具（下游依赖 ml-model）
+  - name: export
+    description: 数据导出
+  - name: ops
+    description: 健康检查
+paths:
+  /api/market/summary:
+    get:
+      tags: [market]
+      operationId: summary
+      summary: 聚合基准 — 全局价格/特征统计
+      description: >-
+        一次性返回房屋数据集的全局汇总：count、mean/median/std/min/max 价格与各特征
+        的描述性统计。响应体在 Caffeine 中缓存 10 分钟（cache-key = summary:v1）。
+      parameters:
+        - in: query
+          name: refresh
+          schema:
+            type: boolean
+            default: false
+          description: 强制刷新缓存
+      responses:
+        '200':
+          description: 汇总统计
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/java-market.schema.json#/$defs/SummaryResponse'
+
+  /api/market/segments:
+    get:
+      tags: [market]
+      operationId: segments
+      summary: 细分市场统计
+      description: >-
+        按维度分组的细分统计。支持 dimensions=bedrooms|bathrooms|year_built|price_segment
+        多个并列（逗号分隔），返回嵌套分组的每组 count、mean_price、median_price。
+        price_segment 为后端派生（median 分低/高两档）。
+      parameters:
+        - in: query
+          name: dimensions
+          required: true
+          schema:
+            type: string
+            pattern: '^(bedrooms|bathrooms|year_built|price_segment)(,(bedrooms|bathrooms|year_built|price_segment))*$'
+          description: 分组维度，逗号分隔；最多 2 个
+          example: bedrooms,year_built
+        - in: query
+          name: min_count
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+          description: 最小样本量阈值；低于此值的分组不返回
+        - in: query
+          name: refresh
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: 细分统计
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/java-market.schema.json#/$defs/SegmentsResponse'
+        '400':
+          description: dimensions 参数非法
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/java-market.schema.json#/$defs/ErrorResponse'
+
+  /api/market/what-if:
+    post:
+      tags: [what-if]
+      operationId: whatIf
+      summary: what-if 分析 —— 即时模型预测 + 对比基准
+      description: >-
+        接收一组特征，调用 ml-model /predict 返回预测价，同时返回该特征附近的市场
+        基准（相近 bedrooms/bathrooms 房源的 median_price），供前端 what-if 面板并排。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '../schemas/features.schema.json'
+              minItems: 1
+              maxItems: 50
+            example:
+              - square_footage: 1800
+                bedrooms: 3
+                bathrooms: 2.0
+                year_built: 2000
+                lot_size: 7500
+                distance_to_city_center: 3.0
+                school_rating: 8.0
+      responses:
+        '200':
+          description: what-if 结果
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/java-market.schema.json#/$defs/WhatIfResponse'
+        '422':
+          description: 入参校验失败
+        '502':
+          description: ml-model 不可用
+        '504':
+          description: ml-model 调用超时
+
+  /api/market/export:
+    get:
+      tags: [export]
+      operationId: export
+      summary: 导出汇总统计或细分结果
+      parameters:
+        - in: query
+          name: format
+          required: true
+          schema:
+            type: string
+            enum: [csv, pdf]
+        - in: query
+          name: scope
+          required: true
+          schema:
+            type: string
+            enum: [summary, segments]
+          description: summary = 聚合基准；segments = 细分（含 dimensions 参数）
+        - in: query
+          name: dimensions
+          schema:
+            type: string
+          description: scope=segments 时必填
+      responses:
+        '200':
+          description: 文件流
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+              description: attachment; filename="market-summary.csv"
+          content:
+            text/csv:
+              schema:
+                type: string
+            application/pdf:
+              schema:
+                type: string
+
+  /health:
+    get:
+      tags: [ops]
+      operationId: health
+      summary: 健康检查（含数据集加载状态 + ml-model 可达性）
+      responses:
+        '200':
+          description: 就绪
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/java-market.schema.json#/$defs/MarketHealthResponse'
+        '503':
+          description: 数据集未加载或 ml-model 不可达

@@ -62,12 +62,11 @@ def test_IT_ML_04_cold_start_needs_no_external_mount():
 @pytest.mark.skipif(os.environ.get("RUN_CONTAINER_TESTS") != "1", reason="真实容器构建由 scripts/verify-container.sh 触发")
 def test_IT_ML_03b_real_container_build_and_health():
     image = "priceforcast/ml-model:test"
-    subprocess.run(
-        ["docker", "build", "-f", str(SERVICE_ROOT / "Dockerfile"), "-t", image, str(SERVICE_ROOT.parents[1])],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+    build_cmd = ["docker", "build"]
+    if os.environ.get("PIP_INDEX_URL"):
+        build_cmd += ["--build-arg", f"PIP_INDEX_URL={os.environ['PIP_INDEX_URL']}"]
+    build_cmd += ["-f", str(SERVICE_ROOT / "Dockerfile"), "-t", image, str(SERVICE_ROOT.parents[1])]
+    subprocess.run(build_cmd, check=True, capture_output=True, text=True)
     result = subprocess.run(
         ["docker", "run", "--rm", "-d", "-p", "18000:8000", image],
         check=True,
@@ -85,7 +84,8 @@ def test_IT_ML_03b_real_container_build_and_health():
                 if httpx.get("http://localhost:18000/health", timeout=1).status_code == 200:
                     break
             except Exception:
-                time.sleep(1)
+                pass
+            time.sleep(1)
         else:
             pytest.fail("容器启动后 /health 未就绪")
         assert httpx.post("http://localhost:18000/predict", json={

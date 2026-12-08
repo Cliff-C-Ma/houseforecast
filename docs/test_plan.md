@@ -1,6 +1,8 @@
 # priceforcast 全功能自动化测试计划（细化版 · 待确认）
 
-> 状态：**计划已确认；阶段 1 用例已按 TDD 落地并全部转绿**（42 passed / 1 skipped，行覆盖 97%）。阶段 2 / 3 的用例仍按本计划推进。
+> 状态：**计划已确认；阶段 1 用例已按 TDD 落地并全部转绿**（本机 42 passed / 1 skipped，行覆盖 97%）。
+> 2026-12-07 补齐真实容器验证后，`RUN_CONTAINER_TESTS=1 pytest` 为 **43 passed / 0 skipped**：
+> `IT-ML-03b`（真实镜像构建 + 容器 `/health` + `/predict`）已由 skip 转为通过。阶段 2 / 3 的用例仍按本计划推进。
 > 依据：`docs/my_require.txt` 第 7、9 条，`docs/business_require.md` 全部条目，`docs/project_design.md` 第 7 节，以及 `docs/HousePriceDataset.csv` / `docs/TestDataForPrediction.csv` 的实测结果。
 > 目标：**需求文档里的每一条能力，都至少有一条自动化用例可追溯**；开发时先写失败用例（Red），再写实现（Green），最后重构。
 
@@ -390,4 +392,6 @@ Feature: 可访问性
 3. PDF 导出方案（服务端生成 vs 浏览器打印）确定后，`UT-JV-05` / `E2E-MKT-06` 的实现断言会相应细化。
 4. 这份测试计划确认后，是否按第 8 节顺序**正式开始开发**？
 
-> 授权范围不变（推送仍需单独同意）。阶段 1 已创建独立 venv、安装依赖、生成模型产物并落地全部用例；真实容器构建由 `scripts/verify-container.sh` 或 `RUN_CONTAINER_TESTS=1 pytest` 触发（需要 Docker daemon）。
+> 授权范围不变（推送仍需单独同意）。阶段 1 已创建独立 venv、安装依赖、生成模型产物并落地全部用例；
+> 真实容器构建由 `scripts/verify-container.sh` 或 `RUN_CONTAINER_TESTS=1 pytest` 触发，
+> 已于 2026-12-07 在 Colima + Docker 29.5.2 下实测通过，无遗留 skip。

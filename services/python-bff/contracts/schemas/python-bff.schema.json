@@ -1,0 +1,139 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://priceforcast.local/contracts/schemas/python-bff.schema.json",
+  "title": "python-bff API schemas",
+  "description": "应用 1 房产价值估算器 BFF 的请求 / 响应 / 历史记录 / 对比结构。特征字段同源 features.schema.json。",
+  "$defs": {
+    "HouseFeatures": {
+      "$ref": "features.schema.json"
+    },
+    "EstimationResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["record_id", "predicted_price", "warnings", "features", "created_at", "model_version", "schema_version"],
+      "properties": {
+        "record_id": { "type": "string", "format": "uuid", "description": "SQLite 中生成的 UUID" },
+        "predicted_price": { "type": "number" },
+        "warnings": { "type": "array", "items": { "type": "string" } },
+        "features": { "$ref": "#/$defs/HouseFeatures", "description": "本次提交的特征快照，便于历史重放与对比" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "model_version": { "type": "string" },
+        "schema_version": { "type": "string" }
+      }
+    },
+    "BatchEstimationResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["count", "results"],
+      "properties": {
+        "count": { "type": "integer", "minimum": 1 },
+        "results": { "type": "array", "items": { "$ref": "#/$defs/EstimationResult" } }
+      }
+    },
+    "HistoryListResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["count", "records"],
+      "properties": {
+        "count": { "type": "integer", "minimum": 0 },
+        "records": { "type": "array", "items": { "$ref": "#/$defs/HistoryRecord" } }
+      }
+    },
+    "HistoryRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["record_id", "features", "predicted_price", "warnings", "created_at"],
+      "properties": {
+        "record_id": { "type": "string", "format": "uuid" },
+        "features": { "$ref": "#/$defs/HouseFeatures" },
+        "predicted_price": { "type": "number" },
+        "warnings": { "type": "array", "items": { "type": "string" } },
+        "created_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "CompareRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["record_ids"],
+      "properties": {
+        "record_ids": {
+          "type": "array",
+          "items": { "type": "string", "format": "uuid" },
+          "minItems": 1,
+          "maxItems": 10
+        },
+        "live_features": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/HouseFeatures" },
+          "description": "可选：即时估算的特征，与历史记录一起并排对比",
+          "maxItems": 10
+        }
+      }
+    },
+    "CompareRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "source", "predicted_price", "features"],
+      "properties": {
+        "label": { "type": "string", "description": "展示用名称；历史记录取 record_id 截断，live 取 row-0..N" },
+        "source": { "type": "string", "enum": ["history", "live"] },
+        "record_id": { "type": ["string", "null"], "format": "uuid" },
+        "predicted_price": { "type": "number" },
+        "warnings": { "type": "array", "items": { "type": "string" } },
+        "features": { "$ref": "#/$defs/HouseFeatures" }
+      }
+    },
+    "CompareResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["count", "feature_order", "rows"],
+      "properties": {
+        "count": { "type": "integer", "minimum": 1 },
+        "feature_order": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "特征列的展示顺序，与 features.schema.json 一致"
+        },
+        "rows": { "type": "array", "items": { "$ref": "#/$defs/CompareRow" } }
+      }
+    },
+    "BffHealthResponse": {
+      "type": "object",
+      "required": ["status", "ml_model_status", "ml_model_url"],
+      "properties": {
+        "status": { "type": "string", "enum": ["ok", "degraded", "unavailable"] },
+        "ml_model_status": { "type": "string", "enum": ["ok", "unreachable", "unknown"] },
+        "ml_model_url": { "type": "string" },
+        "ml_model_version": { "type": "string" },
+        "ml_schema_version": { "type": "string" }
+      }
+    },
+    "ErrorDetail": {
+      "type": "object",
+      "required": ["field", "message"],
+      "properties": {
+        "field": { "type": "string" },
+        "message": { "type": "string" }
+      }
+    },
+    "ErrorResponse": {
+      "type": "object",
+      "required": ["error"],
+      "properties": {
+        "error": {
+          "type": "object",
+          "required": ["code", "message", "request_id"],
+          "properties": {
+            "code": {
+              "type": "string",
+              "enum": ["VALIDATION_ERROR", "MODEL_UNAVAILABLE", "MODEL_TIMEOUT", "NOT_FOUND", "INTERNAL_ERROR"]
+            },
+            "message": { "type": "string" },
+            "details": { "type": "array", "items": { "$ref": "#/$defs/ErrorDetail" } },
+            "request_id": { "type": "string" }
+          }
+        }
+      }
+    }
+  }
+}

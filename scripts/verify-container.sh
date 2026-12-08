@@ -11,10 +11,17 @@ cleanup() {
 trap cleanup EXIT
 
 echo "[verify] 构建镜像（build context = 仓库根）"
-docker build -f "$ROOT/services/ml-model/Dockerfile" -t "$IMAGE" "$ROOT"
+# 内网/离线环境可用 PIP_INDEX_URL 指定 PyPI 镜像站；未设置时 Dockerfile 走官方源。
+if [ -n "${PIP_INDEX_URL:-}" ]; then
+  docker build --build-arg "PIP_INDEX_URL=$PIP_INDEX_URL" \
+    -f "$ROOT/services/ml-model/Dockerfile" -t "$IMAGE" "$ROOT"
+else
+  docker build -f "$ROOT/services/ml-model/Dockerfile" -t "$IMAGE" "$ROOT"
+fi
 
 echo "[verify] 启动容器并等待 /health"
-docker run --rm -d --name "$NAME" -p 18000:8000 "$IMAGE" >/dev/null
+# 不用 --rm：容器异常退出时要能读到日志；正常/异常都由 trap 统一清理。
+docker run -d --name "$NAME" -p 18000:8000 "$IMAGE" >/dev/null
 for i in $(seq 1 60); do
   if curl -fsS http://localhost:18000/health >/dev/null 2>&1; then
     break

@@ -16,3 +16,76 @@ services:
       timeout: 3s
       start_period: 15s
       retries: 5
+
+  python-bff:
+    build:
+      context: ..
+      dockerfile: services/python-bff/Dockerfile
+    image: priceforcast/python-bff:1.0.0
+    container_name: priceforcast-python-bff
+    ports:
+      - "8001:8001"
+    environment:
+      ML_MODEL_URL: "http://ml-model:8000"
+      PYTHON_BFF_DB_PATH: "/app/data/history.sqlite3"
+      PYTHON_BFF_HTTP_TIMEOUT: "5.0"
+    depends_on:
+      ml-model:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    volumes:
+      - python-bff-data:/app/data
+
+  java-market:
+    build:
+      context: ..
+      dockerfile: services/java-market/Dockerfile
+    image: priceforcast/java-market:1.0.0
+    container_name: priceforcast-java-market
+    ports:
+      - "8080:8080"
+    environment:
+      ML_MODEL_URL: "http://ml-model:8000"
+      JAVA_OPTS: "-Xms256m -Xmx512m"
+    depends_on:
+      ml-model:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
+  portal:
+    build:
+      context: ..
+      dockerfile: services/portal/Dockerfile
+    image: priceforcast/portal:1.0.0
+    container_name: priceforcast-portal
+    ports:
+      - "3000:3000"
+    environment:
+      NEXT_PUBLIC_BFF_URL: "http://python-bff:8001"
+      NEXT_PUBLIC_MARKET_URL: "http://java-market:8080"
+      NODE_ENV: "production"
+    depends_on:
+      - python-bff
+      - java-market
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
+volumes:
+  python-bff-data:

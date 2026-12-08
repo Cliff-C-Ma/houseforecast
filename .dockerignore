@@ -1,0 +1,16 @@
+# 排除大体积与无关内容；Dockerfile 只需 contracts/schemas 与
+# services/ml-model/{app,artifacts,requirements.txt}。
+.git
+.github
+.idea
+.workbuddy
+docs
+tests
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/*.pyc
+**/.coverage
+**/htmlcov
+services/ml-model/tests
+services/ml-model/README.md

@@ -1,0 +1,195 @@
+openapi: 3.1.0
+info:
+  title: priceforcast python-bff API
+  version: 1.0.0
+  description: >-
+    应用 1 房产价值估算器的 Python 后端（BFF）。处理表单提交、调用任务 1 的 ml-model 容器、
+    历史记录（SQLite）与并排对比。字段契约同源 features.schema.json。
+servers:
+  - url: http://localhost:8001
+    description: 本机 uvicorn 进程
+tags:
+  - name: estimator
+    description: 估算器业务端点
+  - name: history
+    description: 历史记录
+  - name: ops
+    description: 健康检查
+paths:
+  /api/submit:
+    post:
+      tags: [estimator]
+      operationId: submitEstimation
+      summary: 单条房产估算
+      description: >-
+        接收表单的 7 个特征 → 转发给 ml-model /predict → 将结果写入 SQLite 历史 → 返回含
+        predicted_price、warnings、record_id 的 EstimationResult。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '../schemas/features.schema.json'
+            example:
+              square_footage: 1550
+              bedrooms: 3
+              bathrooms: 2
+              year_built: 1997
+              lot_size: 6800
+              distance_to_city_center: 4.1
+              school_rating: 7.6
+      responses:
+        '200':
+          description: 估算成功并已入库
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/python-bff.schema.json#/$defs/EstimationResult'
+        '422':
+          description: 入参校验失败（本地二次校验，与 ml-model 行为一致）
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/python-bff.schema.json#/$defs/ErrorResponse'
+        '502':
+          description: ml-model 不可用或返回非 200
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/python-bff.schema.json#/$defs/ErrorResponse'
+        '504':
+          description: ml-model 调用超时
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/python-bff.schema.json#/$defs/ErrorResponse'
+
+  /api/batch-submit:
+    post:
+      tags: [estimator]
+      operationId: batchSubmitEstimations
+      summary: 批量房产估算
+      description: >-
+        接收特征数组 → 转发给 ml-model /predict 批量 → 每条结果写入历史 → 保持输入顺序。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '../schemas/features.schema.json'
+              minItems: 1
+              maxItems: 1000
+      responses:
+        '200':
+          description: 全部估算成功
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/python-bff.schema.json#/$defs/BatchEstimationResult'
+        '422':
+          description: 入参校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/python-bff.schema.json#/$defs/ErrorResponse'
+        '502':
+          description: ml-model 不可用
+        '504':
+          description: ml-model 调用超时
+
+  /api/history:
+    get:
+      tags: [history]
+      operationId: listHistory
+      summary: 获取历史记录列表
+      description: 按时间倒序返回全部历史记录。支持可选 limit 参数限制条数。
+      parameters:
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 50
+          description: 返回条数上限
+      responses:
+        '200':
+          description: 历史记录列表
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/python-bff.schema.json#/$defs/HistoryListResponse'
+
+  /api/history/{record_id}:
+    delete:
+      tags: [history]
+      operationId: deleteHistoryRecord
+      summary: 删除一条历史记录
+      parameters:
+        - in: path
+          name: record_id
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: 历史记录的 UUID
+      responses:
+        '204':
+          description: 删除成功（无 body）
+        '404':
+          description: 记录不存在
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/python-bff.schema.json#/$defs/ErrorResponse'
+
+  /api/compare:
+    post:
+      tags: [estimator]
+      operationId: compareEstimations
+      summary: 并排对比多条历史记录
+      description: >-
+        接收一组历史 record_id，按字段对齐并排返回。可同时传入一组新特征（即时估算）与
+        历史记录混搭。字段名与顺序严格遵循 features.schema.json。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '../schemas/python-bff.schema.json#/$defs/CompareRequest'
+      responses:
+        '200':
+          description: 对比结果
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/python-bff.schema.json#/$defs/CompareResponse'
+        '422':
+          description: 入参校验失败
+        '404':
+          description: 部分 record_id 不存在
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/python-bff.schema.json#/$defs/ErrorResponse'
+
+  /health:
+    get:
+      tags: [ops]
+      operationId: health
+      summary: 健康检查（同时验证 ml-model 可达性）
+      responses:
+        '200':
+          description: BFF 就绪且 ml-model 可达
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/python-bff.schema.json#/$defs/BffHealthResponse'
+        '503':
+          description: ml-model 不可达
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/python-bff.schema.json#/$defs/BffHealthResponse'

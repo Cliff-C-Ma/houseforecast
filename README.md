@@ -68,11 +68,21 @@ bash scripts/verify-container.sh   # 真实构建 + 冷启动 + /health + /predi
 > Dockerfile 的 **build context 必须是仓库根**（要 COPY `contracts/` 与 `services/ml-model/`），
 > 所以使用 `docker build -f services/ml-model/Dockerfile -t <tag> .`，不要以 `services/ml-model` 为 context。
 >
-> **本机验证状态（2026-12-07）**：Docker daemon 未就绪 —— `colima start` 首次启动 8 分钟未完成
-> （`~/.colima/_lima` 仅 24 MB，疑似 VM 镜像下载受阻），且 `docker compose` 插件软链指向不存在的 Docker Desktop，
-> 但独立命令 `/opt/local/bin/docker-compose` 可用。因此**真实镜像构建与容器冷启动验证尚未执行**；
-> Dockerfile 的静态检查 `IT-ML-03` / `IT-ML-04` 已通过，本机进程模式（uvicorn :8000）的 Swagger 链路已实测通过。
-> daemon 就绪后运行上面的 `verify-container.sh`，或 `RUN_CONTAINER_TESTS=1 pytest`，即可把唯一的 skip 用例转为通过。
+> **本机容器验证状态（2026-12-07，已闭环）**：Colima 0.10.3 + Docker 29.5.2 / Ubuntu 24.04 下，
+> `bash scripts/verify-container.sh` 与 `RUN_CONTAINER_TESTS=1 pytest` 均已实测通过。
+> 镜像 `priceforcast/ml-model:verify` 165 MB，容器以非 root `appuser`(uid 999) 运行，仅暴露 8000，
+> `HEALTHCHECK` 7 秒转 `healthy`；冷启动后 `/health`、`/predict`（248,979.67，与本机一致）、
+> `/model-info`（50 样本 / 7 特征）全部 200，且不依赖任何宿主机挂载。
+> 全量测试 **43 passed / 0 skipped**，此前唯一的 skip 用例（`IT-ML-03b` 真实容器构建）已转绿。
+>
+> 受限网络适配（复现步骤见 `services/ml-model/README.md`）：本机 GitHub Releases 与 Docker Hub 直连不通，
+> 故 VM 磁盘镜像走 `colima start --disk-image <本地 .raw> --force-disk-image`，
+> 基础镜像经 `docker.m.daocloud.io/library/python:3.13-slim` 拉取后打回官方 tag，
+> 构建时用 `PIP_INDEX_URL` 指定可达的 PyPI 源。三者都只改本机环境 / 构建参数，不改交付代码。
+>
+> 验证中发现并修复一处真实缺陷：`app/config.py` 原用 `SERVICE_ROOT.parents[1]` 推仓库根，
+> 容器内只有 `/app/app` 两层，触发 `IndexError` 使 uvicorn 启动即退出；现按父目录层数安全回退。
+> 同时去掉 `verify-container.sh` 的 `--rm`，容器异常退出时也能读到日志。
 
 ## 4. Swagger 现场演示（面试可直接照做）
 

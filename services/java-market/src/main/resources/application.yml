@@ -1,0 +1,19 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: java-market
+  cache:
+    type: caffeine
+    caffeine:
+      spec: maximumSize=100,expireAfterWrite=10m
+
+app:
+  ml-model:
+    url: http://ml-model:8000
+    timeout-seconds: 5
+  dataset:
+    path: classpath:data/HousePriceDataset.csv
+  market:
+    cache-key-prefix: market

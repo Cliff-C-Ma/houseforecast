@@ -1,0 +1,57 @@
+"""CT-PY-* 契约测试 —— schema 同源、HTTP 响应结构符合 python-bff.schema.json。"""
+from __future__ import annotations
+
+import pytest
+
+
+class TestCTPY01_SchemaHomology:
+    """CT-PY-01：BFF ↔ ML 契约同源 —— SubmitRequest 的字段/范围/顺序与 features.schema.json 一致。"""
+
+    @pytest.mark.contract
+    def test_submit_request_matches_features_schema(self, features_schema):
+        from app.schemas import SubmitRequest
+
+        req_fields = list(SubmitRequest.model_fields.keys())
+        contract_order = features_schema["x-feature-order"]
+        assert req_fields == contract_order
+
+    @pytest.mark.contract
+    def test_batch_item_same_feature_shape(self, features_schema):
+        from app.schemas import BatchSubmitItem
+
+        item_fields = list(BatchSubmitItem.model_fields.keys())
+        contract_order = features_schema["x-feature-order"]
+        assert item_fields == contract_order
+
+
+class TestCTPY02_ResponsesMatchSchema:
+    """CT-PY-02：HTTP 响应结构符合 python-bff.schema.json 的 $defs。"""
+
+    @pytest.mark.contract
+    def test_submit_response_validates_against_schema(self, client, ml_mock, validate):
+        resp = client.post("/api/submit", json={
+            "square_footage": 1550, "bedrooms": 3, "bathrooms": 2.0, "year_built": 1997,
+            "lot_size": 6800, "distance_to_city_center": 4.1, "school_rating": 7.6,
+        })
+        assert resp.status_code == 200
+        validate(resp.json(), "EstimationResult")
+
+    @pytest.mark.contract
+    def test_history_list_validates_against_schema(self, client, ml_mock, validate):
+        client.post("/api/submit", json={
+            "square_footage": 1550, "bedrooms": 3, "bathrooms": 2.0, "year_built": 1997,
+            "lot_size": 6800, "distance_to_city_center": 4.1, "school_rating": 7.6,
+        })
+        resp = client.get("/api/history")
+        assert resp.status_code == 200
+        validate(resp.json(), "HistoryListResponse")
+
+    @pytest.mark.contract
+    def test_compare_response_validates_against_schema(self, client, ml_mock, validate):
+        sub = client.post("/api/submit", json={
+            "square_footage": 1550, "bedrooms": 3, "bathrooms": 2.0, "year_built": 1997,
+            "lot_size": 6800, "distance_to_city_center": 4.1, "school_rating": 7.6,
+        }).json()
+        resp = client.post("/api/compare", json={"record_ids": [sub["record_id"]]})
+        assert resp.status_code == 200
+        validate(resp.json(), "CompareResponse")

@@ -11,7 +11,9 @@ WORKDIR /app
 RUN groupadd -r appuser && useradd -r -g appuser -d /app appuser
 
 COPY services/ml-model/requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r /app/requirements.txt
+# 构建时可选注入镜像源（离线/内网环境用 --build-arg PIP_INDEX_URL=...）；不传则走 PyPI 官方源。
+ARG PIP_INDEX_URL
+RUN pip install --no-cache-dir ${PIP_INDEX_URL:+--index-url ${PIP_INDEX_URL}} -r /app/requirements.txt
 
 COPY contracts/schemas/features.schema.json /app/contracts/schemas/features.schema.json
 COPY services/ml-model/app /app/app

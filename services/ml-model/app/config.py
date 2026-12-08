@@ -6,7 +6,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 SERVICE_ROOT = Path(__file__).resolve().parents[1]
-REPO_ROOT = SERVICE_ROOT.parents[1]
+# 本机：services/ml-model -> 上溯两层到仓库根；容器内：/app/app -> /app 自身即为根。
+# 直接取 parents[1] 在只有一层父目录的镜像里会 IndexError，导致 uvicorn 启动即退出。
+_ancestors = SERVICE_ROOT.parents
+REPO_ROOT = _ancestors[1] if len(_ancestors) > 1 else SERVICE_ROOT
 
 
 def _pick(env_name: str, candidates: list[Path], marker: str | None = None) -> Path:
@@ -36,7 +39,7 @@ def load_settings() -> Settings:
         artifacts_dir=_pick("ML_ARTIFACTS_DIR", [SERVICE_ROOT / "artifacts", Path("/app/artifacts")]),
         contracts_dir=_pick(
             "ML_CONTRACTS_DIR",
-            [REPO_ROOT / "contracts", SERVICE_ROOT / "contracts", Path("/app/contracts")],
+            [SERVICE_ROOT / "contracts", REPO_ROOT / "contracts", Path("/app/contracts")],
             marker="schemas/features.schema.json",
         ),
         dataset_path=Path(
