@@ -13,7 +13,7 @@ sys.path.insert(0, str(SERVICE_ROOT))
 
 DOCS_DIR = REPO_ROOT / "docs"
 CONTRACTS_DIR = REPO_ROOT / "contracts"
-FEATURE_PATH = REPO_ROOT / "tests" / "features" / "ml_prediction.feature"
+FEATURE_PATH = SERVICE_ROOT / "tests" / "features" / "ml_prediction.feature"
 ARTIFACTS_DIR = SERVICE_ROOT / "artifacts"
 
 F_FIELDS = [

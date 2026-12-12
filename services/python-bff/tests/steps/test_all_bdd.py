@@ -9,10 +9,11 @@ import pytest
 from pytest_bdd import given, scenarios, then, when, parsers
 from fastapi.testclient import TestClient
 
-ROOT = Path(__file__).resolve().parents[4]
+SERVICE_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = Path(__file__).resolve().parents[4]
 
-scenarios(str(ROOT / "tests" / "features" / "estimator.feature"))
-scenarios(str(ROOT / "tests" / "features" / "failure_and_ops.feature"))
+scenarios(str(SERVICE_ROOT / "tests" / "features" / "estimator.feature"))
+scenarios(str(SERVICE_ROOT / "tests" / "features" / "failure_and_ops.feature"))
 
 F_ROW1 = {
     "square_footage": 1550, "bedrooms": 3, "bathrooms": 2.0, "year_built": 1997,
@@ -66,7 +67,7 @@ def _parse_feature_string(text: str) -> dict:
 
 
 def _run_testdata_rows(n: int):
-    with open(ROOT / "docs" / "TestDataForPrediction.csv", encoding="utf-8-sig", newline="") as fh:
+    with open(REPO_ROOT / "docs" / "TestDataForPrediction.csv", encoding="utf-8-sig", newline="") as fh:
         rows = list(csv.DictReader(fh))[:n]
     typed = []
     for row in rows:
