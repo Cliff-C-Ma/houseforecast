@@ -260,15 +260,43 @@ export default function ModelInfoPage() {
           </table>
         </div>
 
-        <div className="mt-4 p-3 bg-yellow-50 border border-yellow-200 rounded-lg text-xs text-yellow-800">
-          <span className="font-semibold">⚠ 免责声明：</span>
-          {info.coefficient_disclaimer}
+        <div className="mt-4 p-3 bg-yellow-50 border border-yellow-200 rounded-lg text-xs text-yellow-800 leading-relaxed space-y-2">
+          <div className="font-semibold">⚠ 关于系数方向可能出现的"反常"（例如负数）</div>
+          <p>
+            你可能注意到某些特征的原始量纲系数为 <span className="font-mono font-semibold text-red-700">负数</span>
+            —— 比如"建造年份"系数为 −\$446，这是否意味着"房子越新越便宜"？
+            <span className="font-semibold text-yellow-900">不是的</span>。
+            这是数据的多重共线性导致的数学现象，而非模型 bug。
+          </p>
+          <div className="pl-3 border-l-2 border-yellow-300 space-y-1">
+            <p><span className="font-semibold">① 原始相关性：</span>建造年份 ↔ 成交价的 Pearson r 为 <span className="font-mono">+0.96</span>（正相关：越新越贵）。</p>
+            <p><span className="font-semibold">② 共线问题：</span>所有 7 个特征两两相关系数都 <span className="font-mono">&gt; 0.9</span>（面积越大 → 房间越多 → 地块越大 → 学区越好）。回归模型需要"分配"价格涨幅给各特征，但当特征几乎同步变化时，这个分配是不唯一的。</p>
+            <p><span className="font-semibold">③ 系数被挤成负：</span>Ridge 正则会压缩系数，但在极端共线下，某个特征（如建造年份）可能被其他同方向的强特征"挤掉"，系数被拉到负数区间。这不代表该特征的真实边际效应。</p>
+          </div>
+          <p className="pt-1">
+            <span className="font-semibold text-yellow-900">结论：</span>
+            模型用于 <span className="underline">整体价格预测</span> 完全可靠（R² = 0.98），
+            但 <span className="underline">单个系数的正负和绝对值不可做因果解读</span>。
+          </p>
         </div>
       </div>
 
-      <div className="text-xs text-text-secondary space-y-1">
+      <div className="text-xs text-text-secondary space-y-2">
         <p>数据源: <code className="bg-surface px-1 rounded">{info.training_source}</code></p>
-        <p>特征顺序: <code className="bg-surface px-1 rounded">{info.feature_order.join(" → ")}</code></p>
+
+        <div>
+          <p className="font-semibold mb-1">特征顺序 (feature_order)</p>
+          <p className="mb-1">模型内部处理特征的固定顺序，预测时必须严格按照此顺序传入 7 个值，位置不能调换。</p>
+          <code className="bg-surface px-1 rounded">{info.feature_order.join(" → ")}</code>
+          <div className="mt-1 text-[11px] text-text-tertiary">
+            顺序由训练阶段写入 <code>feature_schema.json</code>，下游 ml-model / python-bff / Portal 三层共享同一个顺序契约，任何一层乱序都会导致预测结果完全错乱。
+          </div>
+        </div>
+
+        <div className="pt-2 border-t border-border">
+          <p className="font-semibold mb-1">本模型原始免责声明</p>
+          <p className="text-text-tertiary">{info.coefficient_disclaimer}</p>
+        </div>
       </div>
     </div>
   );

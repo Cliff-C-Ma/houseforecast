@@ -89,6 +89,10 @@ test.describe("Model Info 页面", () => {
     await expect(page.getByText(/免责声明/)).toBeVisible();
     await expect(page.getByText(/不构成投资建议/)).toBeVisible();
 
+    await expect(page.getByText(/多重共线性/)).toBeVisible();
+    await expect(page.getByText(/因果解读/)).toBeVisible();
+    await expect(page.getByText(/特征顺序.*feature_order/)).toBeVisible();
+
     await expect(page.locator("text=/undefined/")).toHaveCount(0);
     await expect(page.locator("text=/NaN/")).toHaveCount(0);
   });
