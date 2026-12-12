@@ -55,3 +55,44 @@ class TestCTPY02_ResponsesMatchSchema:
         resp = client.post("/api/compare", json={"record_ids": [sub["record_id"]]})
         assert resp.status_code == 200
         validate(resp.json(), "CompareResponse")
+
+
+class TestCTPY03_EndpointsRegistered:
+    """CT-PY-03：关键路由必须在 OpenAPI schema 中注册 —— 防止代码更新后忘记 include_router。"""
+
+    EXPECTED_PATHS = {
+        "/api/submit": "POST",
+        "/api/batch-submit": "POST",
+        "/api/history": "GET",
+        "/api/compare": "POST",
+        "/api/model-info": "GET",
+        "/health": "GET",
+    }
+
+    @pytest.mark.contract
+    def test_all_key_endpoints_present_in_openapi(self, client):
+        from app.main import app
+        openapi = app.openapi()
+        paths = openapi.get("paths", {})
+        for ep, method in self.EXPECTED_PATHS.items():
+            assert ep in paths, f"OpenAPI 缺少 {ep} —— 路由是否已 include_router？"
+            assert method.lower() in paths[ep], f"{ep} 缺少 {method} 方法"
+
+    @pytest.mark.contract
+    def test_model_info_proxy_returns_upstream_payload(self, client, respx_mock):
+        import httpx
+
+        respx_mock.get("http://ml-model:8000/model-info").return_value = httpx.Response(200, json={
+            "model_version": "1.2.0",
+            "schema_version": "1.0.0",
+            "model_type": "Ridge",
+            "coefficients": [{"name": "sqft", "value": 1.0, "original_scale_value": 100.0}],
+            "metrics": {"r2": 0.9, "rmse": 1000, "mae": 800},
+            "training_samples": 50,
+        })
+        resp = client.get("/api/model-info")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["model_type"] == "Ridge"
+        assert len(body["coefficients"]) == 1
+        assert body["metrics"]["r2"] == 0.9

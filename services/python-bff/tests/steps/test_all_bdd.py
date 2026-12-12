@@ -34,6 +34,25 @@ def _make_fake_ml_class(n_preds=1):
             return 200, {"count": len(preds), "predictions": preds, "model_version": "1.0.0", "schema_version": "1.0.0", "request_id": "test"}
         def health(self):
             return "ok", "1.0.0", "1.0.0"
+        def model_info(self):
+            info = {
+                "model_version": "1.0.0",
+                "schema_version": "1.0.0",
+                "model_type": "Ridge",
+                "feature_order": ["square_footage", "bedrooms", "bathrooms", "year_built", "lot_size", "distance_to_city_center", "school_rating"],
+                "coefficients": [
+                    {"name": n, "value": 0.1, "original_scale_value": 100.0} for n in
+                    ["square_footage", "bedrooms", "bathrooms", "year_built", "lot_size", "distance_to_city_center", "school_rating"]
+                ],
+                "intercept": 0.0,
+                "intercept_original_scale": -285000.0,
+                "metrics": {"r2": 0.98, "rmse": 10000, "mae": 8000, "evaluation": "GroupKFold(5)"},
+                "training_samples": 50,
+                "training_source": "docs/HousePriceDataset.csv",
+                "coefficient_disclaimer": "test",
+                "count": 7,
+            }
+            return 200, info
     return FakeML
 
 
@@ -46,6 +65,8 @@ def _make_bad_ml_class():
             raise ConnectionError("ml-model down")
         def health(self):
             return "unreachable", None, None
+        def model_info(self):
+            return None, {"error": {"code": "MODEL_UNAVAILABLE", "message": "ml-model down"}}
     return BadML
 
 
@@ -166,6 +187,13 @@ def _get_health(bff_client, last_response):
     return resp
 
 
+@when(parsers.parse('调用 GET /api/model-info'), target_fixture="model_info_resp")
+def _get_model_info(bff_client, last_response):
+    resp = bff_client.get("/api/model-info")
+    last_response["resp"] = resp
+    return resp
+
+
 # =============================================================
 # THEN
 # =============================================================
@@ -247,3 +275,29 @@ def _assert_health_ml_ok(health_resp):
 def _assert_health_ml_bad(health_resp):
     body = health_resp.json()
     assert body["ml_model_status"] == "unreachable"
+
+
+@then(parsers.parse('coefficients 含 7 项且每项有 name 和 original_scale_value'))
+def _assert_coefficients_shape(model_info_resp):
+    body = model_info_resp.json()
+    assert len(body["coefficients"]) == 7
+    for coef in body["coefficients"]:
+        assert "name" in coef and "original_scale_value" in coef
+
+
+@then(parsers.parse('metrics 含 r2、rmse、mae'))
+def _assert_metrics_keys(model_info_resp):
+    metrics = model_info_resp.json()["metrics"]
+    for key in ("r2", "rmse", "mae"):
+        assert key in metrics
+
+
+@then(parsers.parse('model_type 为 Ridge'))
+def _assert_model_type_ridge(model_info_resp):
+    assert model_info_resp.json()["model_type"] == "Ridge"
+
+
+@then(parsers.parse('返回错误码为 {code}'))
+def _assert_error_code(code, last_response):
+    body = last_response["resp"].json()
+    assert body["error"]["code"] == code

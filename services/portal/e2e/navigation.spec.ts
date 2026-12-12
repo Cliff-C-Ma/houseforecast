@@ -38,8 +38,27 @@ test.describe("导航与路由", () => {
     await expect(page.getByRole("heading", { name: /What-If/i })).toBeVisible();
   });
 
+  test("首页 → model-info 导航", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("link", { name: /模型详情/i }).first().click();
+    await expect(page).toHaveURL(/\/model-info/);
+  });
+
+  test("model-info 路由可访问", async ({ page }) => {
+    await page.goto("/model-info");
+    await expect(page).toHaveURL(/\/model-info/);
+  });
+
   test("每个页面 HTTP 200", async ({ page }) => {
-    const paths = ["/", "/estimator", "/estimator/history", "/estimator/compare", "/market", "/market/what-if"];
+    const paths = [
+      "/",
+      "/estimator",
+      "/estimator/history",
+      "/estimator/compare",
+      "/market",
+      "/market/what-if",
+      "/model-info",
+    ];
     for (const p of paths) {
       const resp = await page.goto(p);
       expect(resp?.status(), `${p} should be 200`).toBe(200);

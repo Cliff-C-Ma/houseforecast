@@ -50,8 +50,10 @@ check "python-bff docs"       "http://localhost:8001/docs"      "200"
 
 echo ""
 echo "── 核心业务接口 ──"
-check "GET /model-info (ml-model)"   "http://localhost:8000/model-info"   "200"
-check "GET /summary (java-market)"   "http://localhost:8080/api/market/summary" "200"
+check "GET /model-info (ml-model)"        "http://localhost:8000/model-info"        "200"
+check "GET /api/model-info (python-bff)"   "http://localhost:8001/api/model-info"    "200"
+check "GET /model-info (portal → bff)"    "http://localhost:3000/api/bff/api/model-info" "200"
+check "GET /summary (java-market)"        "http://localhost:8080/api/market/summary" "200"
 
 PRED_BODY='{"square_footage":2000,"bedrooms":3,"bathrooms":2,"year_built":2000,"lot_size":7500,"distance_to_city_center":4,"school_rating":8}'
 PRED_RESP=$(curl -s -o /dev/null -w "%{http_code}" -X POST http://localhost:8000/predict \

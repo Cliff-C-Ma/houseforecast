@@ -3,6 +3,7 @@ import Link from "next/link";
 const navItems = [
   { href: "/estimator", label: "估算器" },
   { href: "/market", label: "市场分析" },
+  { href: "/model-info", label: "模型详情" },
 ];
 
 export function Navbar() {

@@ -81,9 +81,11 @@ from .routers.batch import router as batch_router
 from .routers.history import router as history_router
 from .routers.compare import router as compare_router
 from .routers.health import router as health_router
+from .routers.model_info import router as model_info_router
 
 app.include_router(submit_router)
 app.include_router(batch_router)
 app.include_router(history_router)
 app.include_router(compare_router)
 app.include_router(health_router)
+app.include_router(model_info_router)

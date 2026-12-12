@@ -38,3 +38,10 @@ Feature: 房产价值估算器业务流
   Scenario: 健康检查同时反映下游 ml-model 状态
     When 调用 GET /health
     Then ml_model_status 为 ok
+
+  Scenario: model-info 透传下游 ml-model 的系数与指标
+    When 调用 GET /api/model-info
+    Then 响应状态为 200
+    And coefficients 含 7 项且每项有 name 和 original_scale_value
+    And metrics 含 r2、rmse、mae
+    And model_type 为 Ridge

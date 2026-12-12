@@ -18,9 +18,10 @@ def classify_model_error(status=None, error_type=None):
 
 
 class MLClient:
-    def __init__(self, predict_url=None, health_url=None, timeout=None):
+    def __init__(self, predict_url=None, health_url=None, info_url=None, timeout=None):
         self.predict_url = predict_url or config.ML_MODEL_PREDICT_URL
         self.health_url = health_url or config.ML_MODEL_HEALTH_URL
+        self.info_url = info_url or config.ML_MODEL_INFO_URL
         self.timeout = timeout or config.HTTP_TIMEOUT_SECONDS
 
     def predict(self, features_list):
@@ -57,3 +58,11 @@ class MLClient:
             return "unreachable", None, None
         except Exception:
             return "unreachable", None, None
+
+    def model_info(self):
+        try:
+            with httpx.Client(timeout=self.timeout) as client:
+                resp = client.get(self.info_url)
+            return resp.status_code, resp.json()
+        except Exception as exc:
+            return None, {"error": {"code": "MODEL_UNAVAILABLE", "message": str(exc)}}

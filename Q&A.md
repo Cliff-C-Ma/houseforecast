@@ -785,4 +785,151 @@ Scenario Outline: 非法入参被拒绝并定位字段
 
 ---
 
+## Q7: Scikit-learn 是什么？和项目里的两个 CSV 数据集有什么关系？
+
+### Scikit-learn 一句话定义
+
+**Python 最主流的传统机器学习库**。提供分类、回归、聚类、降维、模型选择、数据预处理六大领域的统一 API。可以理解为 "ML 领域的标准库" —— 90% 的传统 ML 项目（不用深度学习的）都用它。
+
+地位对标：
+- 深度学习世界的 **PyTorch / TensorFlow**
+- 前端世界的 **React**
+- Java 后端的 **Spring**
+
+### 它能干啥（六大领域）
+
+| 领域 | 代表类 | 本项目用了吗 |
+|------|--------|-------------|
+| **分类** | LogisticRegression, SVM, RandomForestClassifier | ❌ 没用到 |
+| **回归** | LinearRegression, Ridge, RandomForestRegressor | ✅ **Ridge（岭回归）** |
+| **聚类** | KMeans, DBSCAN | ❌ 没用到 |
+| **降维** | PCA, t-SNE | ❌ 没用到 |
+| **模型选择** | cross_val_score, GridSearchCV, GroupKFold | ✅ **GroupKFold（分组交叉验证）** |
+| **预处理** | StandardScaler, OneHotEncoder, Pipeline | ✅ **StandardScaler + Pipeline** |
+
+### 和两个数据集的关系（核心）
+
+项目根目录 `docs/` 下有两个 CSV，**sklearn 是唯一同时"吃"这两个的东西**，但用法完全不同：
+
+```
+docs/HousePriceDataset.csv          docs/TestDataForPrediction.csv
+(训练数据, 50 行)                    (预测输入, 10 行)
+┌─────────────────────────┐         ┌─────────────────────────┐
+│ id,sqft,bed,bath,year,  │         │ sqft,bed,bath,year,     │
+│ lot,dist,school,price   │         │ lot,dist,school          │
+│                         │         │                         │
+│ 有 id 列 ← 给 sklearn   │         │ 没有 id,price ← 只有     │
+│ GroupKFold 分组用       │         │ 7 个特征，这是要让       │
+│                         │         │ 模型给出 price 的输入    │
+│ 有 price 列 ← 标签      │         │                         │
+└─────────────────────────┘         └─────────────────────────┘
+         训练时用                              预测时用
+```
+
+#### 数据集 1：HousePriceDataset.csv → 让 sklearn **学到规律**
+
+入口：`app/data.py:19` → `load_training_dataset()`
+
+```python
+# data.py:28-31
+X = frame[FEATURE_ORDER].astype(float)    # 7 个特征 → sklearn 叫 X（大写）
+y = frame["price"].astype(float)          # 真实价格 → sklearn 叫 y（小写）
+groups = assign_template_groups(ids)       # id 31-50 归入 1-20 组 → sklearn GroupKFold 需要
+```
+
+然后 `train.py` 把这三样塞给 sklearn：
+
+```python
+# train.py:39-44 — sklearn Pipeline 串联两步
+Pipeline([
+    ("scaler", StandardScaler()),          # 第 1 步：sklearn 预处理，把 7 个特征标准化
+    ("regressor", Ridge(alpha=1.0)),       # 第 2 步：sklearn 回归器，用 X 和 y 学到规律
+])
+
+# train.py:53-56 — sklearn GroupKFold 交叉验证
+for train_idx, valid_idx in GroupKFold(n_splits=5).split(X, y, groups):
+    fitted = build_pipeline()
+    fitted.fit(X.iloc[train_idx], y.iloc[train_idx])     # ← sklearn fit()：从训练集学
+    out_of_fold[valid_idx] = fitted.predict(X.iloc[valid_idx])  # ← sklearn predict()：在验证集上预测
+```
+
+sklearn 在训练阶段做了 3 件事：
+1. **StandardScaler**：算出 7 个特征各自的均值和标准差，存进 scaler 对象（比如 sqft 均值 1700、标准差 400）
+2. **Ridge.fit()**：算出 7 个特征各自的回归系数（比如 sqft 每多 1 平方英尺，价格平均多 $150）+ 截距
+3. **GroupKFold**：按 groups 分组，确保相似样本（id 1 和 id 31 是同户型扰动副本）不会同时出现在训练集和验证集，避免指标虚高
+
+#### 数据集 2：TestDataForPrediction.csv → 让 sklearn **用学到的规律算价格**
+
+入口：`app/data.py:34` → `load_prediction_inputs()`
+
+```python
+# 这个数据集没有 price 列 —— 我们就是要让模型算出 price
+frame = pd.read_csv("TestDataForPrediction.csv")   # 10 行 × 7 列
+```
+
+然后在 `/predict` 端点里喂给 sklearn pipeline：
+
+```python
+# model.py 里（启动时 joblib.load 从 artifacts/model.joblib 解包出来的 pipeline）
+pipeline = payload["pipeline"]    # 就是上面那个 Pipeline(StandardScaler, Ridge)
+predictions = pipeline.predict(input_df)    # ← sklearn predict()：标准化 + 线性回归，一行出一个价
+```
+
+预测阶段 sklearn 做了 2 件事：
+1. **StandardScaler.transform()**：用训练时存下来的均值/标准差，把输入的 7 个特征标准化（比如 sqft=1550 → (1550-1700)/400 = -0.375）
+2. **Ridge.predict()**：用训练时存下来的 7 个系数 × 标准化后的输入 → 输出一个价格
+
+### 本项目 sklearn 使用全景
+
+| sklearn 模块 | 用了啥 | 代码位置 | 作用 |
+|-------------|--------|---------|------|
+| `sklearn.linear_model.Ridge` | 岭回归（带 L2 正则的线性回归） | `train.py:42` | 核心模型，从 X→y 学系数 |
+| `sklearn.preprocessing.StandardScaler` | 标准化（零均值、单位方差） | `train.py:41` | 预处理，让 7 个特征量纲一致 |
+| `sklearn.pipeline.Pipeline` | 流水线 | `train.py:39-44` | 把 Scaler + Ridge 串成一步，避免验证集数据泄漏 |
+| `sklearn.model_selection.GroupKFold` | 分组 K 折交叉验证 | `train.py:16, 47-48` | 按 groups 切分，相似样本不同时进训练/验证 |
+| `sklearn.metrics` | 没直接调 API | `metrics.py` 手动算 | R²/RMSE/MAE 自己实现的（逻辑简单） |
+
+### 完整数据流
+
+```
+┌────────────────────────────────────────────────────────────────────┐
+│ 训练阶段: HousePriceDataset.csv                                    │
+│                                                                    │
+│  pandas.read_csv → X(7特征) + y(真实价) + groups(模板分组)          │
+│       ↓                                                            │
+│  sklearn GroupKFold(5).split(X, y, groups)                         │
+│       ↓ 5 折循环                                                    │
+│  sklearn Pipeline.fit(X_train, y_train)                            │
+│    ├── StandardScaler.fit()   存均值/标准差                        │
+│    └── Ridge.fit()            存 7 个特征系数 + 截距                │
+│       ↓                                                            │
+│  sklearn Pipeline.predict(X_valid) → 和 y_valid 对比算 R²/RMSE/MAE │
+│       ↓                                                            │
+│  全量 fit 一次 → joblib.dump(payload) → artifacts/model.joblib     │
+└────────────────────────────────────────────────────────────────────┘
+
+┌────────────────────────────────────────────────────────────────────┐
+│ 预测阶段: TestDataForPrediction.csv（或用户前端提交的 JSON）         │
+│                                                                    │
+│  joblib.load("model.joblib") → 取出 sklearn Pipeline               │
+│       ↓                                                            │
+│  pandas.DataFrame(input_dict) → 7 列                               │
+│       ↓                                                            │
+│  sklearn Pipeline.predict(input_df)                                │
+│    ├── StandardScaler.transform()   用训练时存的均值/标准差标准化    │
+│    └── Ridge.predict()              7 系数 × 标准化输入 → 价格      │
+│       ↓                                                            │
+│  返回 predicted_price                                             │
+└────────────────────────────────────────────────────────────────────┘
+```
+
+### 为什么不用更复杂的模型？
+
+sklearn 里还有 RandomForest、XGBoost（sklearn 也有接口）、SVM 等更复杂的回归器。本项目选 Ridge 是因为：
+1. **50 行数据太小** — 复杂模型容易过拟合，Ridge 带 L2 正则天然防过拟合
+2. **可解释性强** — Ridge 系数直接告诉你"每多 1 sqft 价格多 $X"，RandomForest 是黑盒
+3. **R²=0.983** — 在这个数据集上 Ridge 已经够好了，上更复杂的模型提升微乎其微
+
+---
+
 *更多 Q&A 持续补充中…*

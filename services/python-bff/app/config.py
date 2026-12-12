@@ -23,6 +23,7 @@ BFF_SCHEMA_PATH = CONTRACTS_DIR / "schemas" / "python-bff.schema.json"
 ML_MODEL_URL = os.environ.get("ML_MODEL_URL", "http://localhost:8000")
 ML_MODEL_PREDICT_URL = f"{ML_MODEL_URL}/predict"
 ML_MODEL_HEALTH_URL = f"{ML_MODEL_URL}/health"
+ML_MODEL_INFO_URL = f"{ML_MODEL_URL}/model-info"
 
 HTTP_TIMEOUT_SECONDS = float(os.environ.get("PYTHON_BFF_HTTP_TIMEOUT", "5.0"))
 
