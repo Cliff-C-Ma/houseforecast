@@ -65,6 +65,7 @@ function SortableHeader({
   currentDir,
   onSort,
   align = "right",
+  title,
 }: {
   label: string;
   sortKey: SortKey;
@@ -72,6 +73,7 @@ function SortableHeader({
   currentDir: "asc" | "desc";
   onSort: (k: SortKey) => void;
   align?: "left" | "right";
+  title?: string;
 }) {
   const active = currentSort === sortKey;
   return (
@@ -82,6 +84,7 @@ function SortableHeader({
       }`}
       onClick={() => onSort(sortKey)}
       aria-sort={active ? (currentDir === "asc" ? "ascending" : "descending") : "none"}
+      title={title}
     >
       {label}
       {active && <span className="ml-1" aria-hidden>{currentDir === "asc" ? "▲" : "▼"}</span>}
@@ -202,10 +205,10 @@ function SegmentsTable({
                   align="left"
                 />
               ))}
-              <SortableHeader label="样本量" sortKey="count" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} />
-              <SortableHeader label="均价" sortKey="mean_price" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} />
-              <SortableHeader label="中位价" sortKey="median_price" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} />
-              <SortableHeader label="标准差" sortKey="std_price" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} />
+              <SortableHeader label="样本量" sortKey="count" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} title="该分组内的房屋记录数" />
+              <SortableHeader label="均价" sortKey="mean_price" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} title="该分组内所有房屋价格的算术平均值" />
+              <SortableHeader label="中位价" sortKey="median_price" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} title="该分组内价格从小到大排列取中间值，比均价更抗极端值干扰" />
+              <SortableHeader label="标准差" sortKey="std_price" currentSort={sortKey} currentDir={sortDir} onSort={handleSort} title="该分组内价格围绕均价的离散程度，越小说明越集中" />
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
@@ -316,7 +319,13 @@ export function MarketDashboard() {
           <div className="flex items-center gap-3">
             <h2 className="text-lg font-semibold text-text-primary">全局汇总</h2>
             <span className="text-xs text-text-secondary">
-              {summary.dataset} · {summary.row_count} 行 · {summary.cache_hit ? "📦 缓存命中" : "🆕 实时计算"}
+              <span title="java-market 正在使用的数据源文件名">📄 {summary.dataset}</span>
+              {" · "}
+              <span title="数据集中参与统计的房屋记录总数">{summary.row_count} 行</span>
+              {" · "}
+              <span title={summary.cache_hit ? "结果来自 java-market 的 Caffeine 内存缓存，响应更快。首次请求或数据变更后会重新计算" : "本次为实时计算结果，已更新进缓存"}>
+                {summary.cache_hit ? "📦 缓存命中" : "🆕 实时计算"}
+              </span>
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -325,12 +334,12 @@ export function MarketDashboard() {
           </div>
         </div>
         <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4">
-          {statCard("样本量", summary.row_count.toLocaleString())}
-          {statCard("均价", `$${Math.round(summary.price_stats.mean).toLocaleString()}`)}
-          {statCard("中位价", `$${Math.round(summary.price_stats.median).toLocaleString()}`)}
-          {statCard("标准差", `$${Math.round(summary.price_stats.std).toLocaleString()}`)}
-          {statCard("最低价", `$${Math.round(summary.price_stats.min).toLocaleString()}`)}
-          {statCard("最高价", `$${Math.round(summary.price_stats.max).toLocaleString()}`)}
+          {statCard("样本量", summary.row_count.toLocaleString(), "参与统计的有效记录数")}
+          {statCard("均价", `$${Math.round(summary.price_stats.mean).toLocaleString()}`, "所有房屋价格的算术平均值")}
+          {statCard("中位价", `$${Math.round(summary.price_stats.median).toLocaleString()}`, "价格从小到大排列取中间值，比均价更抗极端值干扰")}
+          {statCard("标准差", `$${Math.round(summary.price_stats.std).toLocaleString()}`, "价格围绕均价的离散程度，越小说明越集中")}
+          {statCard("最低价", `$${Math.round(summary.price_stats.min).toLocaleString()}`, "数据集中房屋的最低成交价")}
+          {statCard("最高价", `$${Math.round(summary.price_stats.max).toLocaleString()}`, "数据集中房屋的最高成交价")}
         </div>
       </section>
 
@@ -348,7 +357,7 @@ export function MarketDashboard() {
 
         <div className="flex flex-wrap items-end gap-4 p-4 bg-card rounded-xl shadow-card border border-border mb-4">
           <div>
-            <label className="block text-xs font-medium text-text-secondary mb-1">主维度</label>
+            <label className="block text-xs font-medium text-text-secondary mb-1" title="按哪个特征字段把房屋分成组（比如按卧室数看不同户型的价差）">主维度</label>
             <select
               value={primaryDim}
               onChange={(e) => {
@@ -365,7 +374,7 @@ export function MarketDashboard() {
             </select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-text-secondary mb-1">次级维度（可选）</label>
+            <label className="block text-xs font-medium text-text-secondary mb-1" title="可选：再叠加一个维度做交叉对比（比如卧室数 × 价格段）">次级维度（可选）</label>
             <select
               value={secondaryDim}
               onChange={(e) => setSecondaryDim(e.target.value)}
