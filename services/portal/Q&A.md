@@ -46,25 +46,457 @@ src/app/
 - `src/components/estimator/estimator-client.tsx:1` — 有 useState、useEffect、onClick 提交
 - `src/components/estimator/feature-form.tsx:1` — 表单受控组件，useState 管理输入和校验错误
 - `src/components/market/dashboard.tsx:1` — 有多个 useState 管理筛选维度 + useEffect fetch + useMemo 计算排序
-- `src/app/model-info/page.tsx:1` — useEffect + useState 加载模型详情
 - `src/app/health/page.tsx:1` — useEffect + useState 探活 + 手动刷新
 - `src/app/estimator/history/page.tsx:1` — fetch + useEffect + DELETE 操作
+- `src/components/model-info/retry-button.tsx:1` — 模型详情页的"重新加载"按钮（Server Component 不支持 onClick，交互部分拆成 Client Component）
 
 **关键决策**：页面壳（layout / page）尽量做成 Server Component，把交互逻辑下沉到 `components/` 下的 Client Component。这样首页、导航、Footer 都是纯 HTML，可以被 edge cache、不需要发 JS 到浏览器。
 
+### ❓ FAQ：Server Components 和 Client Components 有什么不同，分别有什么用
+
+#### 核心本质：运行位置不同（所有优缺点都从这里派生）
+
+| | Server Component (SC) | Client Component (CC) |
+|---|---|---|
+| **代码执行位置** | Node.js（SSR 时）或预渲染时 | 浏览器 JS 引擎 |
+| **会不会被打包到浏览器** | ❌ 永远不会 | ✅ 全部打包到 bundle |
+| **React 运行时** | 不需要（只做静态渲染） | 需要完整 React 运行时（做交互/状态管理） |
+| **默认** | ✅ Next.js App Router 默认就是 SC | ❌ 必须显式 `"use client"` |
+
+---
+
+#### Server Component：优点 & 适用场景
+
+##### ✅ 优点（对应必须用 SC 的理由）
+
+**1. 零 bundle 体积——省流量省内存**
+
+SC 的代码**永远不会被下载到浏览器**。比如我们项目里的：
+- `navbar.tsx`（34 行）、`footer.tsx`（12 行）——用户浏览器根本不会下载这两个文件
+- `model-info/page.tsx`（376 行）——核心渲染逻辑在 Node.js 跑完，只把最终 HTML 发给浏览器
+
+对比：Client Component 的代码会被打包进 `.js` 文件，用户每次访问都要下载、解析、执行。比如 `estimator-client.tsx`（190 行），加上依赖的 hooks，至少多几十 KB 的 bundle 体积。
+
+**2. 首屏秒开——没有 loading 闪烁**
+
+SC 在 SSR 阶段**同步拉完数据、渲染好完整 HTML**，直接发给浏览器。用户点页面 → 直接看到完整内容，不需要等：
+
+JS 下载 → JS 解析执行 → React 水合 → 客户端 fetch 数据 → 渲染
+
+**我们改的 model-info 就是典型例子**：
+- 改前（CC）：点"模型详情" → 显示"加载中…" → 客户端 fetch → 渲染（2-3 秒闪烁）
+- 改后（SC）：点"模型详情" → 直接看到完整的卡片 + 表格 + 系数说明（无闪烁）
+
+**3. 可以用 server-only 的安全能力**
+- **私有环境变量**：`process.env.BFF_URL`（不暴露到浏览器 bundle）。如果放在 CC 里必须改成 `NEXT_PUBLIC_BFF_URL`，后端地址会被任何打开 DevTools 的用户看到
+- **直接读数据库/文件系统**：不需要走自己的 API Route 转发（我们 model-info 就是直连 python-bff，绕过 Portal 的 API Route Handler，少一层 HTTP 转发开销）
+- **可以用 Node.js 专属 API**：比如 `fs`、`path`、`http`（CC 里没有）
+
+**4. fetch 自动缓存 + 去重**
+
+Next.js 13+ 对 SC 里的 `fetch` 做了增强：
+- **自动去重**：同一请求在一次 SSR 里只发一次（多个 SC 组件同时 fetch 同一个接口，底层只发一个 HTTP 请求）
+- **缓存策略**：默认 `cache: "force-cache"`（静态 prerender），可以手动指定 `cache: "no-store"`（实时拉）、`revalidate: 3600`（每小时重新验证）
+
+对比 CC 里的 `fetch`：就是原生 fetch，没有任何缓存/去重，需要自己装 SWR/React Query 处理。
+
+**5. 代码更简洁——不需要管理 loading/error 状态**
+
+SC 里异步加载数据直接 `async/await` + `try/catch`：
+```tsx
+// 我们 model-info/page.tsx:107-115
+export default async function ModelInfoPage() {
+  let info, error;
+  try { info = await fetchModelInfo(); }
+  catch (e) { error = String(e); }
+  if (error) return <ErrorView error={error} />;
+  return <div>...</div>;
+}
+```
+
+对比 CC 里要写三个状态：
+```tsx
+// 我们 history/page.tsx（CC 现状）
+export default function HistoryPage() {
+  const [records, setRecords] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  useEffect(() => { fetch('/api/bff/api/history').then(...); setLoading(false); }, []);
+
+  if (loading) return <p>加载中…</p>;
+  if (error) return <p>错误：{error}</p>;
+  return <table>...</table>;
+}
+```
+
+##### ❌ 缺点（对应不能用 SC 的场景）
+
+**1. 没有任何交互能力**
+- ❌ 不能用 `useState` / `useEffect` / `useRef` 等 React hooks
+- ❌ 不能加 `onClick` / `onSubmit` / `onChange` 等事件处理器
+- ❌ 不能做任何"用户操作后触发"的逻辑
+
+比如我们的 `estimator-client.tsx`（表单提交）、`retry-button.tsx`（onClick 刷新）、`what-if-tool.tsx`（滑块调整）——这些必须是 CC。
+
+**2. 不能用浏览器 API**
+
+`window`、`document`、`localStorage`、`navigator`、`requestAnimationFrame` 等**只有浏览器有**，SC 里没有，一用就报错。比如 `retry-button.tsx` 里的 `window.location.reload()`，只能放 CC。
+
+**3. 动态路由的 prerender 配置麻烦**
+
+如果 SC 里有 `fetch()`，Next.js 会尝试静态 prerender，可能弹出警告（我们之前遇到的 "Next.js encountered uncached data during prerendering"）。需要手动加：
+```tsx
+export const instant = false;  // Next.js 16 推荐，禁用 prerender
+// 或
+export const dynamic = "force-dynamic";  // 旧写法
+```
+
+---
+
+#### Client Component：优点 & 适用场景
+
+##### ✅ 优点（对应必须用 CC 的场景）
+
+**1. 完整的 React 交互能力**
+- ✅ 所有 hooks（`useState`/`useEffect`/`useMemo`/`useCallback`/`useContext` 等）
+- ✅ 所有事件处理器（`onClick`/`onSubmit`/`onChange`/`onMouseEnter` 等）
+- ✅ 可以做实时状态更新、动画、表单验证
+
+**我们项目里的例子**：
+- `estimator-client.tsx`：`handleSubmit` 提交表单、`useState` 管理结果
+- `feature-form.tsx`：`onSubmit` 处理表单输入、实时验证 7 个字段
+- `what-if-tool.tsx`：滑块 `onChange` 实时调整特征值、实时重新计算预测价
+- `history/page.tsx`：`handleDelete` 删除单条记录、`useState` 管理列表
+
+**2. 可以用所有浏览器 API**
+
+`window.location`、`localStorage`（持久化主题/用户偏好）、`navigator.clipboard`（复制到剪贴板）、`MediaDevices.getUserMedia`（摄像头）等——这些只能在 CC 里用。
+
+比如如果我们要加"深色模式切换"，需要：
+- 用 `useState` 管理主题状态
+- 用 `localStorage` 持久化用户选择
+- 用 `onClick` 触发切换
+→ 必须是 CC（或者 SC 外壳 + CC 子组件处理按钮）
+
+**3. 可以做实时响应用户输入**
+- 表单输入时实时验证（比如面积输入负数立刻报错）
+- 滑块拖动时实时显示预测价变化
+- 滚动时动态加载更多内容（无限滚动）
+
+这些都需要 `useEffect`/`useState` 监听输入变化，只能在 CC 里做。
+
+##### ❌ 缺点（对应尽量少用 CC 的理由）
+
+**1. 有 bundle 体积开销**
+
+所有 CC 代码都会被打包到浏览器 JS bundle，增加：
+- 下载时间（移动端网络慢时很明显）
+- 内存占用（浏览器要把 JS 全部加载到内存）
+- 解析执行时间（JS 是单线程，执行时会卡主线程）
+
+**规则**：CC 里写的代码越多，bundle 越大，首屏越慢。
+
+**2. 首屏有水合延迟**
+
+CC 渲染的页面会经历：
+```
+浏览器拿到 HTML → 下载 JS bundle → 解析 JS → 执行 JS → React 水合（Hydration）→ 页面可交互
+```
+水合期间**页面是"死"的**——点按钮没反应、表单不能输入。如果 bundle 大，水合可能要几百毫秒甚至几秒，用户会觉得"页面卡"。
+
+**对比 SC**：直接拿到完整 HTML，立刻显示，不需要水合（或者水合极快，因为 SC 输出的 HTML 已经是最终状态）。
+
+**3. fetch 没有自动缓存/去重**
+
+CC 里的 `fetch` 就是原生 fetch，没有 Next.js 的增强：
+- ❌ 不会自动去重（同一组件里写两次 fetch 会发两次请求）
+- ❌ 不会自动缓存（每次渲染都重新 fetch，除非手动用 SWR/React Query）
+- ❌ 不能用 Next.js 的 `revalidate` 策略
+
+**4. 不能用 server-only 的环境变量**
+
+CC 里读 `process.env.BFF_URL` 会拿到 `undefined`（Next.js 会过滤掉所有非 `NEXT_PUBLIC_` 开头的变量）。如果要让 CC 读环境变量，必须改成 `NEXT_PUBLIC_XXX`，但**任何 `NEXT_PUBLIC_` 开头的变量都会被 Next.js 注入到浏览器 bundle 里**——任何用户打开 DevTools → Sources → 搜索 `NEXT_PUBLIC_` 就能看到所有值。
+
+**绝对不能放**：API key、数据库密码、内部服务私有地址（如果不想暴露的话）。
+
+**5. 需要手动管理 loading/error 状态**
+
+CC 里异步加载数据必须用 `useState` 管理至少三个状态：`loading`、`error`、`data`，还要处理卸载时的竞态问题（组件卸载了还 setState 会报警告）。代码冗余且容易出错。
+
+---
+
+#### 混合模式：Next.js 推荐的最佳实践
+
+**90% 的 Next.js 页面是 SC + CC 的混合体**——SC 做"骨架和初始数据"，CC 做"交互和动态部分"。
+
+##### ✅ 我们项目里已有的：`model-info`
+
+```tsx
+// app/model-info/page.tsx —— SC 外壳，拉数据 + 渲染静态部分
+export default async function ModelInfoPage() {
+  let info, error;
+  try { info = await fetchModelInfo(); }
+  catch (e) { error = String(e); }
+  if (error) return <ErrorView error={error} />;  // 错误视图里引 CC 子组件
+  return (
+    <div>
+      <header>...</header>
+      <FeatureTable data={info.coefficients} />  {/* 纯 SC 渲染表格 */}
+      <RetryButton />  {/* 唯一需要 onClick 的部分 → 拆成 CC 子组件 */}
+    </div>
+  );
+}
+
+// components/model-info/retry-button.tsx —— 仅交互部分的 CC 子组件
+"use client";
+export function RetryButton() {
+  return <button onClick={() => window.location.reload()}>重新加载</button>;
+}
+```
+**好处**：首屏 SSR 直接渲染完整表格（无 loading），只有"重新加载"按钮这一点点逻辑被打包到 bundle，体积极小。
+
+##### 🔍 可以优化的：`history/page.tsx`（当前全 CC）
+
+```tsx
+// 现状：全 CC，有 loading 闪烁
+"use client";
+export default function HistoryPage() {
+  const [records, setRecords] = useState([]);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => { fetchHistory().then(setRecords); setLoading(false); }, []);
+  if (loading) return <p>加载中…</p>;  // ← 闪烁
+  return (
+    <table>
+      {records.map(r => (
+        <tr>
+          <td>{r.predicted_price}</td>
+          <td><button onClick={() => deleteRecord(r.id)}>删除</button></td>  {/* 唯一交互 */}
+        </tr>
+      ))}
+    </table>
+  );
+}
+
+// 改后：混合模式
+// page.tsx —— SC，首屏直接 fetch 渲染
+export default async function HistoryPage() {
+  const records = await fetchHistory();  // ← SSR 直接拉，无 loading
+  return <HistoryTable records={records} />;
+}
+
+// HistoryTable.tsx —— SC，渲染表格
+function HistoryTable({ records }) {
+  return (
+    <table>
+      {records.map(r => (
+        <tr>
+          <td>{r.predicted_price}</td>
+          <td><DeleteButton recordId={r.id} /></td>  {/* 删除按钮拆成 CC */}
+        </tr>
+      ))}
+    </table>
+  );
+}
+
+// DeleteButton.tsx —— 仅 onClick 的 CC 子组件
+"use client";
+export function DeleteButton({ recordId }) {
+  return <button onClick={() => fetch(`/api/bff/api/history/${recordId}`, { method: 'DELETE' })}>删除</button>;
+}
+```
+**好处**：首屏直接显示完整表格（无闪烁），只有"删除"按钮这一点点逻辑进 bundle。
+
+---
+
+#### 为什么 Next.js 要分这两种？
+
+Next.js 13+ App Router 的核心设计哲学就是：**让组件"自由地"在服务器和客户端之间分配，而不是强制所有组件都在浏览器里跑**。
+
+传统 React（Pages Router、CRA）里所有组件都在浏览器执行。这意味着：
+1. 用户下载完整 JS bundle 后才开始渲染（白屏时间长）
+2. 哪怕只是一行 `const title = "房价预测"` 也要发 50KB+ 的 React runtime
+3. 每次打开页面都要重复拉取相同的外部依赖（数据库连接、文件系统、敏感环境变量）
+
+Server Component 把这三件事解决了：**零 JS 开销 + 服务器端直连后端能力 + 默认缓存**。
+
+---
+
+#### 本项目怎么分工的
+
+**纯 SC（零 JS 到浏览器）**：
+```
+src/app/layout.tsx          ← Navbar + Footer + children
+src/app/page.tsx            ← 首页两张卡片
+src/app/estimator/layout.tsx ← 子导航 <Link>
+src/app/estimator/page.tsx   ← 页面壳（组合 SC + CC）
+src/app/market/layout.tsx    ← 市场子导航
+src/app/model-info/page.tsx  ← 模型详情（async fetch + SSR 完整 HTML）
+src/components/shared/navbar.tsx  ← 纯导航链接，无 onClick
+src/components/shared/footer.tsx  ← 纯文本，无交互
+```
+
+**纯 CC（有交互 / 需要浏览器 API）**：
+```
+src/components/estimator/feature-form.tsx    ← 表单 useState + onChange + onSubmit
+src/components/estimator/estimator-client.tsx ← 提交请求 + 显示结果
+src/components/estimator/history-list.tsx    ← 侧边栏历史记录预览
+src/components/market/dashboard.tsx           ← useEffect fetch + useState 筛选
+src/components/market/what-if-tool.tsx       ← 滑块 onChange 实时计算
+src/app/health/page.tsx                      ← useEffect 探活 + 手动刷新
+src/app/estimator/history/page.tsx           ← DELETE 操作
+src/components/model-info/retry-button.tsx    ← 刷新按钮 onClick（拆出来的小 CC）
+```
+
+---
+
+#### 常见误区
+
+**❌ 误区 1：CC 不能 import SC？**
+
+**错**。SC 可以 import CC，但 CC 不能 import SC。
+- ✅ SC → CC：我们一直在这么做（`model-info/page.tsx` 引 `RetryButton`，`estimator/page.tsx` 引 `EstimatorClient`）
+- ❌ CC → SC：绝对不行——CC 代码会被打包到浏览器，而 SC 代码不能在浏览器里跑，Next.js 会直接报错
+
+如果需要在 CC 里用 SC 渲染的内容，必须把 SC 作为**父组件**，把渲染好的 JSX 作为 `children` 或 `props` 传给 CC：
+```tsx
+// 父组件（SC）
+export default function Page() {
+  const staticContent = <div>我是 SC 渲染的</div>;
+  return <ClientWrapper staticContent={staticContent} />;
+}
+
+// 子组件（CC）
+"use client";
+export function ClientWrapper({ staticContent }) {
+  return <div>{staticContent}<button onClick={...}>交互</button></div>;
+}
+```
+
+**❌ 误区 2：SC 只能在 App Router 用？**
+
+**错**。Next.js 13+ 的 Pages Router 也能开 SC，但 App Router 是原生支持，更方便（不需要额外配置）。
+
+**❌ 误区 3：所有页面都应该改 SC？**
+
+**错**。如果页面**全是交互**（比如纯表单页、纯实时计算页），改成混合模式的收益很小，反而增加代码复杂度。**只有"初始加载数据 + 少量交互"的页面，改 SC 的收益最大**（比如 model-info、history、health）。
+
+---
+
+#### 判断决策树
+
+```
+写新组件/页面时：
+┌─ 有没有"用户操作后触发"的逻辑？（onClick/onSubmit/onChange/useState/useEffect）
+│   ├─ 没有 → 直接写 Server Component ✅
+│   └─ 有 → 继续看
+├─ 有没有"初始数据加载"的需求？（首屏就要显示的内容）
+│   ├─ 没有 → 写 Client Component ✅
+│   └─ 有 → 写混合模式 ✅（SC 壳拉数据 + CC 子组件处理交互）
+└─ 有没有需要用浏览器 API 的地方？（window/localStorage/navigator）
+    └─ 有 → 必须是 Client Component（或 CC 子组件）
+```
+
+**一句话原则：默认写 Server Component，遇到写不了的（需要交互/浏览器 API）再加 `"use client"`，把交互部分拆成 CC 子组件。**
+
+---
+
+#### SC 的 fetch 和 CC 的 fetch 有什么区别？
+
+```tsx
+// ✅ Server Component 里的 fetch —— Next.js 魔法
+async function Page() {
+  // 默认 force-cache，多次渲染 dedupe 成一次请求
+  const res = await fetch("https://api.example.com/data");
+  
+  // 或者显式控制
+  await fetch(url, { cache: "no-store" });        // 每次都去拉
+  await fetch(url, { next: { revalidate: 60 } }); // 60 秒 ISR
+}
+
+// ⚠️ Client Component 里的 fetch —— 普通浏览器 fetch
+function Page() {
+  useEffect(() => {
+    // 每次组件 mount 都发请求，没有 dedupe
+    fetch("/api/...").then(r => r.json());
+  }, []);
+}
+```
+
+另外，**SC 里不能 fetch 自己的 API Route Handler**（`/api/bff/...`）——那是给客户端/外部设计的。SC 应该直连真实后端（`process.env.BFF_URL + '/api/model-info'`），省一层 HTTP 转发。
+
+---
+
+#### 为什么 model-info 改成 SC，其他页面还没改？
+
+见上面 **c 节 RSC 改造分析**。简单说：
+- model-info 的数据是**固定 URL 无参数**的，完美适合 SC fetch
+- estimator 的核心是**7 字段受控表单**，必须 useState，只能 CC
+- market 的 segments **依赖用户选维度**，SC fetch 时不知道参数
+
+**如果有时间继续改**，`/estimator/history` 可以拆成 "查询用 SC + DELETE 按钮用 CC"，`/health` 可以直接改成 SC（首屏 SSR 探活 + 手动刷新按钮拆 CC），`/market` 的 summary 可以用 SC fetch + segments 用 CC。
+
 ### c. 使用 React Server Components 进行初始数据加载
 
-**实际做法**：本项目的"初始数据加载"走的是 **在 Client Component 内 `useEffect` + `fetch`** 的模式，而不是 Server Component 直接 `fetch`。原因有两个：
+**部分页面已完成 RSC 改造**，其余保留 Client Component `useEffect + fetch`——按"数据是否依赖用户交互"的标准取舍。
 
-1. **数据依赖用户交互**：估算器、市场细分这些页面的核心数据需要用户选完参数才知道查什么（选哪个维度、查哪个时间段），Server Component 在请求时并不知道。
-2. **Portal 的 API 是动态代理**：`src/app/api/bff/[...path]/route.ts` 和 `src/app/api/market/[...path]/route.ts` 是 Next.js 自己的 API Route，Server Component 不能直接用 `fetch` 调自己的 API Route（Next.js 会把它当成普通 HTTP 请求，产生不必要的网络开销）。
+#### ✅ 已改用 RSC SSR 的页面
 
-**RSC 的实际运用**：
-- `src/app/layout.tsx` — 纯 Server Component，不需要数据加载但提供了 SSR 的 HTML 骨架
-- `src/app/estimator/layout.tsx` — 子导航直接静态渲染成 `<Link>`，Next.js 可以做预取
-- `src/app/page.tsx` — 首页静态，不需要 fetch
+**`/model-info`**（`src/app/model-info/page.tsx`）— 理想的 RSC 候选：
 
-**如果要真正用 RSC 加载**，可以在 Server Component 里直接 `fetch(process.env.NEXT_PUBLIC_BFF_URL + '/api/...')` 绕过自己的 API Route，但当前架构下没必要——因为 BFF 和 market 都需要外部进程先启动，SSR 时它们可能还没 ready。
+```tsx
+// src/app/model-info/page.tsx:62-81
+export const dynamic = "force-dynamic";   // 告诉 Next.js 不要 prerender，每次都实时 fetch
+export const metadata = { title: "模型详情" };
+
+const BFF_URL =
+  process.env.BFF_URL ||          // server-only 环境变量（SSR 时读）
+  process.env.NEXT_PUBLIC_BFF_URL ||  // 兼容 client 端
+  "http://localhost:8001";
+
+async function fetchModelInfo(): Promise<ModelInfo> {
+  const resp = await fetch(`${BFF_URL}/api/model-info`, { cache: "no-store" });
+  if (!resp.ok) throw new Error(...);
+  return resp.json();
+}
+
+export default async function ModelInfoPage() {
+  let info = null, error = null;
+  try { info = await fetchModelInfo(); } catch (e) { error = String(e); }
+  if (error) return <ErrorView error={error} />;
+  return <ModelInfoView info={info} />;  // 完整 HTML 直接 SSR 出来
+}
+```
+
+**关键设计决策**：
+
+1. **fetch 绕过自己的 API Route**：Server Component 运行在 Node.js 进程里，直接 `fetch(BFF_URL + '/api/model-info')` 直连后端，不走 `src/app/api/bff/[...path]/route.ts` 的 HTTP 转发。少一层网络开销。
+2. **环境变量分层**：Server Component 读 `process.env.BFF_URL`（server-only，不暴露到浏览器），fallback 到 `NEXT_PUBLIC_BFF_URL`（已有配置）。在 `scripts/start-all.sh:126` 加了 `export BFF_URL`。
+3. **`dynamic = "force-dynamic"` + `cache: "no-store"`**：model-info 数据是实时的，不允许 prerender 或 ISR 缓存。
+4. **交互部分拆分**："重新加载"按钮需要 `onClick`，拆成小 Client Component `src/components/model-info/retry-button.tsx`（`"use client"` + `window.location.reload()`）。
+
+**Playwright 测试策略**：Server Component 的 fetch 发生在 Node.js SSR 阶段，`page.route()` 拦截不到。解决方案是 `playwright.config.ts` 加了 `webServer` 配置同时启动：
+- `node scripts/mock-bff.mjs` — 在 :18001 返回固定 JSON 的 Node.js mock BFF，带 `POST /__set_mode` 控制端点切换 ok/fail/fail_once
+- `BFF_URL=http://localhost:18001 pnpm dev` — portal dev server 直连 mock BFF
+
+测试里先 `POST /__set_mode` 设置 mock 状态，再 `page.goto()` 触发 SSR 拿对应状态的 HTML。
+
+#### ❌ 为什么其他页面保持 Client Component
+
+| 页面 | 原因 |
+|------|------|
+| `/estimator` | 核心交互是 7 字段受控表单，必须 useState。唯一可 RSC 的侧边栏 history-preview 还没改（计划中） |
+| `/market` segments | 依赖用户选 `primaryDim` 维度后才知道 fetch 什么参数 |
+| `/estimator/history` DELETE | 查询可 RSC，但删除操作需要 Client Component 处理（可拆分，计划中） |
+| `/health` "重新检查" | 手动刷新是 Client Component 的事；初始 SSR 探活可行但需权衡后端延迟 |
+
+#### RSC 的骨架级运用（所有页面都受益）
+
+- `src/app/layout.tsx` — 纯 Server Component，无 fetch，提供 SSR HTML 骨架
+- `src/app/estimator/layout.tsx` — 子导航静态渲染成 `<Link>`，Next.js 自动预取
+- `src/app/page.tsx` — 首页纯 Server Component，零 JS 即可渲染
+
+**改造后收益**：`/model-info` 打开时直接看到完整的卡片 + 表格，**没有 loading 闪烁**，bundle 里少了一个 Client Component 的 useEffect/useState 逻辑。
 
 ### d. 实现恰当的数据获取策略
 

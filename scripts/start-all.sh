@@ -4,15 +4,15 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-ML_MODEL_MODE="docker"
+ML_MODEL_MODE="process"
 
 usage() {
   cat <<EOF
 用法: bash scripts/start-all.sh [选项]
 
 选项:
-  --ml-model=process   ml-model 用本地进程启动
-  --ml-model=docker     ml-model 用 Docker 容器启动 (默认)
+  --ml-model=process   ml-model 用本地进程启动 (默认)
+  --ml-model=docker     ml-model 用 Docker 容器启动
   -h, --help            显示帮助
 EOF
 }
@@ -28,6 +28,13 @@ done
 
 ML_IMAGE="priceforcast/ml-model:latest"
 ML_CONTAINER="priceforcast-ml-model"
+
+if [ "$ML_MODEL_MODE" = "docker" ] && ! docker info >/dev/null 2>&1; then
+  echo "❌ Docker daemon 不可达（未启动 Docker Desktop / Colima）"
+  echo "   请先启动 Docker，然后重新运行本脚本"
+  echo "   或使用 --ml-model=process 改用进程模式"
+  exit 1
+fi
 
 echo "╔══════════════════════════════════════════════════════════════╗"
 echo "║  PriceForcast · 一键启动                                      ║"
@@ -50,7 +57,9 @@ cleanup_pid 8001
 cleanup_pid 8080
 cleanup_pid 3000
 
-docker rm -f "$ML_CONTAINER" >/dev/null 2>&1 || true
+if [ "$ML_MODEL_MODE" = "docker" ]; then
+  docker rm -f "$ML_CONTAINER" >/dev/null 2>&1 || true
+fi
 
 mkdir -p "$ROOT/.pids"
 
@@ -123,6 +132,7 @@ echo "  PID=$(cat "$ROOT/.pids/java-market.pid")"
 echo ""
 echo "[4/4] ▶  启动 Next.js portal (端口 3000)"
 cd "$ROOT/services/portal"
+export BFF_URL="${BFF_URL:-http://localhost:8001}"
 export NEXT_PUBLIC_BFF_URL="${NEXT_PUBLIC_BFF_URL:-http://localhost:8001}"
 export NEXT_PUBLIC_MARKET_URL="${NEXT_PUBLIC_MARKET_URL:-http://localhost:8080}"
 if [ ! -d "node_modules" ]; then
