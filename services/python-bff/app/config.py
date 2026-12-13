@@ -25,6 +25,9 @@ ML_MODEL_PREDICT_URL = f"{ML_MODEL_URL}/predict"
 ML_MODEL_HEALTH_URL = f"{ML_MODEL_URL}/health"
 ML_MODEL_INFO_URL = f"{ML_MODEL_URL}/model-info"
 
+JAVA_MARKET_URL = os.environ.get("JAVA_MARKET_URL", "http://localhost:8080")
+JAVA_MARKET_HEALTH_URL = f"{JAVA_MARKET_URL}/health"
+
 HTTP_TIMEOUT_SECONDS = float(os.environ.get("PYTHON_BFF_HTTP_TIMEOUT", "5.0"))
 
 DB_PATH = os.environ.get(

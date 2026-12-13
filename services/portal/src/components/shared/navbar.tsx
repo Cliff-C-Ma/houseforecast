@@ -4,6 +4,7 @@ const navItems = [
   { href: "/estimator", label: "估算器" },
   { href: "/market", label: "市场分析" },
   { href: "/model-info", label: "模型详情" },
+  { href: "/health", label: "健康检查" },
 ];
 
 export function Navbar() {

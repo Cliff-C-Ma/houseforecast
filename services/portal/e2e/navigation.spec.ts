@@ -49,7 +49,44 @@ test.describe("导航与路由", () => {
     await expect(page).toHaveURL(/\/model-info/);
   });
 
+  test("首页 → 健康检查导航", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("link", { name: /健康检查/i }).first().click();
+    await expect(page).toHaveURL(/\/health/);
+    await expect(page.getByRole("heading", { name: /健康检查/i })).toBeVisible();
+  });
+
+  test("健康检查路由可直接访问", async ({ page }) => {
+    await page.route("**/api/bff/api/diagnostics*", async (route) => {
+      await route.fulfill({
+        status: 200,
+        body: JSON.stringify({
+          status: "ok",
+          timestamp: "2026-12-13T10:00:00Z",
+          services: [
+            { name: "ml-model", url: "http://ml-model:8000/health", status: "ok", http_status: 200, latency_ms: 15.2, detail: {} },
+            { name: "java-market", url: "http://java-market:8080/health", status: "ok", http_status: 200, latency_ms: 8.7, detail: {} },
+          ],
+          checked_in_ms: 23.9,
+        }),
+      });
+    });
+    await page.goto("/health");
+    await expect(page).toHaveURL(/\/health/);
+  });
+
   test("每个页面 HTTP 200", async ({ page }) => {
+    await page.route("**/api/bff/api/diagnostics*", async (route) => {
+      await route.fulfill({
+        status: 200,
+        body: JSON.stringify({
+          status: "ok",
+          timestamp: "2026-12-13T10:00:00Z",
+          services: [],
+          checked_in_ms: 0,
+        }),
+      });
+    });
     const paths = [
       "/",
       "/estimator",
@@ -58,6 +95,7 @@ test.describe("导航与路由", () => {
       "/market",
       "/market/what-if",
       "/model-info",
+      "/health",
     ];
     for (const p of paths) {
       const resp = await page.goto(p);

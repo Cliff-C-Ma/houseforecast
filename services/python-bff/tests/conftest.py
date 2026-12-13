@@ -94,6 +94,7 @@ def _build_predict_response(body):
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("ML_MODEL_URL", "http://ml-model:8000")
+    monkeypatch.setenv("JAVA_MARKET_URL", "http://java-market:8080")
     monkeypatch.setenv("PYTHON_BFF_DB_PATH", str(tmp_path / "history.db"))
     from fastapi.testclient import TestClient
     from app.main import app
@@ -117,6 +118,10 @@ def ml_mock(respx_mock):
 
     respx_mock.post("http://ml-model:8000/predict").side_effect = _predict_side_effect
     respx_mock.get("http://ml-model:8000/health").side_effect = _health_side_effect
+    respx_mock.get("http://java-market:8080/health").return_value = httpx.Response(200, json={
+        "status": "ok", "dataset_loaded": True, "dataset_row_count": 50,
+        "ml_model_status": "ok",
+    })
     return respx_mock
 
 

@@ -66,6 +66,7 @@ class TestCTPY03_EndpointsRegistered:
         "/api/history": "GET",
         "/api/compare": "POST",
         "/api/model-info": "GET",
+        "/api/diagnostics": "GET",
         "/health": "GET",
     }
 
@@ -96,3 +97,53 @@ class TestCTPY03_EndpointsRegistered:
         assert body["model_type"] == "Ridge"
         assert len(body["coefficients"]) == 1
         assert body["metrics"]["r2"] == 0.9
+
+
+class TestDiagnosticsEndpoint:
+    """GET /api/diagnostics —— 聚合探活下游服务状态。"""
+
+    @pytest.mark.contract
+    def test_all_upstream_ok(self, client, respx_mock):
+        import httpx
+        respx_mock.get("http://ml-model:8000/health").return_value = httpx.Response(200, json={
+            "status": "ok", "model_loaded": True, "model_version": "1.0.0",
+        })
+        respx_mock.get("http://java-market:8080/health").return_value = httpx.Response(200, json={
+            "status": "ok", "dataset_loaded": True, "dataset_row_count": 50,
+        })
+        resp = client.get("/api/diagnostics")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["status"] == "ok"
+        assert len(body["services"]) == 2
+        names = {s["name"] for s in body["services"]}
+        assert names == {"ml-model", "java-market"}
+        for svc in body["services"]:
+            assert svc["status"] == "ok"
+            assert svc["http_status"] == 200
+            assert isinstance(svc["latency_ms"], float)
+
+    @pytest.mark.contract
+    def test_one_downstream_unreachable(self, client, respx_mock):
+        import httpx
+        respx_mock.get("http://ml-model:8000/health").return_value = httpx.Response(200, json={
+            "status": "ok", "model_loaded": True,
+        })
+        respx_mock.get("http://java-market:8080/health").side_effect = httpx.ConnectError("boom")
+        resp = client.get("/api/diagnostics")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["status"] == "degraded"
+        market = next(s for s in body["services"] if s["name"] == "java-market")
+        assert market["status"] == "unreachable"
+        assert market["http_status"] is None
+
+    @pytest.mark.contract
+    def test_both_downstream_fail(self, client, respx_mock):
+        import httpx
+        respx_mock.get("http://ml-model:8000/health").side_effect = httpx.ConnectError("down")
+        respx_mock.get("http://java-market:8080/health").side_effect = httpx.ConnectError("down")
+        resp = client.get("/api/diagnostics")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["status"] == "unavailable"
