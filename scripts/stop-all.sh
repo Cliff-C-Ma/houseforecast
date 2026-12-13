@@ -42,6 +42,15 @@ for i in "${!services[@]}"; do
 done
 
 echo ""
+echo "🐳 Docker 容器清理..."
+if docker ps -a --format '{{.Names}}' | grep -q '^priceforcast-ml-model$'; then
+  echo -n "  🛑  停止 ml-model Docker 容器 ... "
+  docker rm -f priceforcast-ml-model >/dev/null 2>&1 && echo "✅" || echo "❌"
+else
+  echo "  ⏭  ml-model Docker 容器不存在"
+fi
+
+echo ""
 echo "🧹 残留端口检查..."
 for port in 8000 8001 8080 3000; do
   pids=$(lsof -ti:"$port" 2>/dev/null || true)

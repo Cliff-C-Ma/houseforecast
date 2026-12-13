@@ -4,8 +4,34 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
+ML_MODEL_MODE="docker"
+
+usage() {
+  cat <<EOF
+用法: bash scripts/start-all.sh [选项]
+
+选项:
+  --ml-model=process   ml-model 用本地进程启动
+  --ml-model=docker     ml-model 用 Docker 容器启动 (默认)
+  -h, --help            显示帮助
+EOF
+}
+
+for arg in "$@"; do
+  case "$arg" in
+    --ml-model=process) ML_MODEL_MODE="process" ;;
+    --ml-model=docker)  ML_MODEL_MODE="docker" ;;
+    -h|--help)          usage; exit 0 ;;
+    *) echo "未知参数: $arg"; usage; exit 1 ;;
+  esac
+done
+
+ML_IMAGE="priceforcast/ml-model:latest"
+ML_CONTAINER="priceforcast-ml-model"
+
 echo "╔══════════════════════════════════════════════════════════════╗"
 echo "║  PriceForcast · 一键启动                                      ║"
+echo "║  ml-model 模式: ${ML_MODEL_MODE}"
 echo "╚══════════════════════════════════════════════════════════════╝"
 
 cleanup_pid() {
@@ -24,26 +50,48 @@ cleanup_pid 8001
 cleanup_pid 8080
 cleanup_pid 3000
 
+docker rm -f "$ML_CONTAINER" >/dev/null 2>&1 || true
+
 mkdir -p "$ROOT/.pids"
 
 # ── 1. ml-model (FastAPI, :8000) ──────────────────────────
 echo ""
-echo "[1/4] ▶  启动 ml-model (端口 8000)"
-cd "$ROOT/services/ml-model"
-if [ ! -f "artifacts/model.joblib" ]; then
-  echo "  ⚠️  模型产物不存在，先训练..."
-  bash "$ROOT/scripts/train.sh"
+echo "[1/4] ▶  启动 ml-model (端口 8000) [${ML_MODEL_MODE}]"
+
+if [ "$ML_MODEL_MODE" = "docker" ]; then
+  if ! docker image inspect "$ML_IMAGE" >/dev/null 2>&1; then
+    echo "  🐳 镜像不存在，开始构建..."
+    docker build \
+      -f "$ROOT/services/ml-model/Dockerfile" \
+      -t "$ML_IMAGE" \
+      "$ROOT"
+    echo "  ✅ 镜像构建完成: $ML_IMAGE"
+  else
+    echo "  🐳 使用已有镜像: $ML_IMAGE"
+  fi
+  docker run -d \
+    --name "$ML_CONTAINER" \
+    -p 8000:8000 \
+    --restart unless-stopped \
+    "$ML_IMAGE" >/dev/null
+  echo "  ✅ 容器已启动: $ML_CONTAINER"
+else
+  cd "$ROOT/services/ml-model"
+  if [ ! -f "artifacts/model.joblib" ]; then
+    echo "  ⚠️  模型产物不存在，先训练..."
+    bash "$ROOT/scripts/train.sh"
+  fi
+  if [ ! -x ".venv/bin/python" ]; then
+    echo "  ⚠️  venv 不存在，创建中..."
+    python3 -m venv .venv
+    .venv/bin/pip install -r requirements.txt -q
+  fi
+  nohup .venv/bin/python -m uvicorn app.main:app \
+    --host 0.0.0.0 --port 8000 \
+    > "$ROOT/.pids/ml-model.log" 2>&1 &
+  echo $! > "$ROOT/.pids/ml-model.pid"
+  echo "  PID=$(cat "$ROOT/.pids/ml-model.pid")"
 fi
-if [ ! -x ".venv/bin/python" ]; then
-  echo "  ⚠️  venv 不存在，创建中..."
-  python3 -m venv .venv
-  .venv/bin/pip install -r requirements.txt -q
-fi
-nohup .venv/bin/python -m uvicorn app.main:app \
-  --host 0.0.0.0 --port 8000 \
-  > "$ROOT/.pids/ml-model.log" 2>&1 &
-echo $! > "$ROOT/.pids/ml-model.pid"
-echo "  PID=$(cat "$ROOT/.pids/ml-model.pid")"
 
 # ── 2. python-bff (FastAPI, :8001) ────────────────────────
 echo ""
@@ -117,15 +165,20 @@ echo ""
 if [ $FAIL -eq 0 ]; then
   echo "🎉 全部服务启动成功！"
   echo ""
-  echo "  Portal:    http://localhost:3000"
-  echo "  ml-model:  http://localhost:8000/docs"
-  echo "  python-bff: http://localhost:8001/docs"
+  echo "  ml-model:    http://localhost:8000/docs  [$ML_MODEL_MODE]"
+  echo "  Portal:      http://localhost:3000"
+  echo "  python-bff:  http://localhost:8001/docs"
   echo "  java-market: http://localhost:8080/actuator/swagger-ui.html"
   echo ""
   echo "  一键停止: bash scripts/stop-all.sh"
-  echo "  健康检查: bash scripts/health-check.sh"
+  echo "  健康检查: http://localhost:3000/health"
 else
   echo "⚠️  部分服务启动失败，请查看日志:"
+  if [ "$ML_MODEL_MODE" = "docker" ]; then
+    echo "  docker logs $ML_CONTAINER"
+  else
+    echo "  tail -f $ROOT/.pids/ml-model.log"
+  fi
   echo "  tail -f $ROOT/.pids/*.log"
   exit 1
 fi
