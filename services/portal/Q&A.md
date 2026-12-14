@@ -528,6 +528,123 @@ export default async function ModelInfoPage() {
 
 `src/app/health/page.tsx:81` 用了 `fetch("/api/bff/api/diagnostics", { cache: "no-store" })`，因为健康状态是实时的，不能缓存。其他请求（如 market summary）依赖 Java 端自己的 Caffeine 缓存，Portal 端不额外设 cache，走 Next.js 默认的 revalidate。
 
+#### ❓ FAQ：Portal 调用 python-bff 的 HTTP 路径是怎么匹配的？全路径 vs 简写路径
+
+Portal 有 **两种调用模式**，核心区别在于：**Server Component 直连后端（全路径），Client Component 走自己的反向代理（简写路径）**。
+
+##### 模式一：Server Component 直连（全路径）
+
+**只有一个文件用这种模式**：`src/app/model-info/page.tsx`（我们 RSC 改造的标杆）。
+
+```tsx
+// src/app/model-info/page.tsx:69-75
+const BFF_URL =
+  process.env.BFF_URL ||           // ← Server-only 环境变量
+  process.env.NEXT_PUBLIC_BFF_URL ||
+  "http://localhost:8001";
+
+async function fetchModelInfo() {
+  const resp = await fetch(`${BFF_URL}/api/model-info`, { cache: "no-store" });
+  //                             ↑ 完整 URL，直接拼 python-bff 的真实地址
+}
+```
+
+**路径拼接规则**：
+```
+process.env.BFF_URL + "/api/model-info"
+↓
+http://localhost:8001 + /api/model-info
+↓
+http://localhost:8001/api/model-info  ← 直接打到 python-bff
+```
+
+**为什么不走反向代理**：Server Component 运行在 Node.js 上，没有浏览器 CORS 问题，也不需要走自己的 `/api/bff/...` 路由再转发一次——那是给浏览器请求设计的。直连省一层 HTTP 转发，少 ~30ms 延迟。
+
+**环境变量分层**：
+```
+process.env.BFF_URL           ← Server-only，不暴露到浏览器 bundle
+process.env.NEXT_PUBLIC_BFF_URL ← Client Component 也能读（但会暴露）
+```
+Server Component 优先读 `BFF_URL`，读不到才 fallback 到 `NEXT_PUBLIC_BFF_URL`。
+
+##### 模式二：Client Component 走反向代理（简写路径）
+
+**几乎所有其他 fetch 都用这种模式**。比如：
+
+```tsx
+// src/components/estimator/estimator-client.tsx:124
+const resp = await fetch("/api/bff/api/submit", { ... });
+//                      ↑ 简写路径，没有 host
+
+// src/app/estimator/history/page.tsx:64
+const resp = await fetch("/api/bff/api/history?limit=100");
+
+// src/components/market/dashboard.tsx:277
+fetch("/api/market/api/market/summary");
+//    ↑ 另一个代理前缀，转发到 java-market
+```
+
+**路径拼接规则**（Next.js 的 **Catch-all Route** 机制）：
+
+```
+浏览器请求:  GET /api/bff/api/model-info
+                        ↓
+                    Next.js 匹配到
+               src/app/api/bff/[...path]/route.ts
+                        ↓
+               params.path = ["api", "model-info"]
+                        ↓
+               // route.ts:10
+               const url = new URL(`/${path.join("/")}`, BFF_URL);
+               // new URL("/api/model-info", "http://localhost:8001")
+                        ↓
+               http://localhost:8001/api/model-info  ← 转发到 python-bff
+```
+
+**两个代理的对应关系**：
+
+| 浏览器请求前缀 | 匹配的 API Route Handler | 转发到的后端 |
+|---|---|---|
+| `/api/bff/...` | `src/app/api/bff/[...path]/route.ts` | python-bff (`:8001`) |
+| `/api/market/...` | `src/app/api/market/[...path]/route.ts` | java-market (`:8080`) |
+
+##### 为什么 CC 不能用全路径？
+
+如果 Client Component 里写：
+```tsx
+// ❌ 错误示范（在 CC 里）
+const resp = await fetch("http://localhost:8001/api/model-info");
+```
+会遇到两个问题：
+1. **CORS 跨域**：浏览器禁止跨域 fetch，除非 python-bff 显式加了 `Access-Control-Allow-Origin: *` 响应头（虽然我们的 python-bff 开发模式开了 CORS，但生产不应该依赖它）
+2. **端口硬编码**：浏览器里写死 `localhost:8001`，生产部署时后端地址变了还要改前端代码
+
+**反向代理的好处**：浏览器只跟 Portal 自己的域名通信，端口/后端地址的变化都藏在 Next.js route handler 里，前端代码永远写相对路径。
+
+##### 完整对照表
+
+| 调用方 | fetch 写法 | 最终请求 | 走代理？ |
+|---|---|---|---|
+| **SC** `model-info/page.tsx` | `` `${BFF_URL}/api/model-info` `` | `http://localhost:8001/api/model-info` | ❌ 直连 |
+| **CC** `estimator-client.tsx` | `"/api/bff/api/submit"` | `http://localhost:3000/api/bff/api/submit` → 转发到 `:8001/api/submit` | ✅ |
+| **CC** `history/page.tsx` | `"/api/bff/api/history?limit=100"` | `:3000/api/bff/api/history` → `:8001/api/history` | ✅ |
+| **CC** `dashboard.tsx` | `"/api/market/api/market/summary"` | `:3000/api/market/api/market/summary` → `:8080/api/market/summary` | ✅ |
+| **CC** `what-if-tool.tsx` | `"/api/market/api/market/what-if"` | `:3000/api/market/api/market/what-if` → `:8080/api/market/what-if` | ✅ |
+
+##### "双层 api" 的由来
+
+你可能注意到路径里有两个 `/api/`：
+```
+/api/bff/api/model-info
+   ↑ Portal 的代理前缀
+         ↑ python-bff 自己的路由前缀
+```
+这不是 bug，是有意设计的：
+- `/api/bff/` — Next.js API Route Handler 的目录约定（`src/app/api/bff/[...path]/route.ts`）
+- `/api/model-info` — python-bff 里 FastAPI 的路由前缀（`app = FastAPI()`, `@app.get("/api/model-info")`）
+
+两个后端都有自己的 `/api/` 前缀，所以拼起来就是双层。如果你觉得冗余，也可以在 route handler 里做 path 重写（比如去掉一层 `/api/`），但目前保持原样更清晰——一眼能看出"哪层的哪个接口"。
+
 ### e. 为共享功能创建自定义 hooks
 
 **现状**：项目规模还小，**尚未引入通用 hooks**。当前的 fetch/loading/error 模式在每个 Client Component 内局部实现，没有抽成 `useFetch` 之类的通用 hook。
